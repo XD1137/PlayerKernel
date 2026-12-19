@@ -46,6 +46,11 @@ public final class ViaProxyBackendSession {
         return this.ready;
     }
 
+    /** Starts connecting after the caller has installed its packet subscriptions/routes. */
+    public CompletionStage<Void> connect() {
+        return this.manager.connect(this.id());
+    }
+
     public PacketEventDispatcher.Subscription subscribe(
             final Consumer<PacketEnvelope<Packet>> listener
     ) {
