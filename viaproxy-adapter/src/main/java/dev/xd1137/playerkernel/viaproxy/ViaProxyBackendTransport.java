@@ -258,7 +258,12 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
     private static void registerSecondaryLoginPacket(final Channel channel) {
         try {
             final PacketRegistry registry = channel.attr(MCPipeline.PACKET_REGISTRY_ATTRIBUTE_KEY).get();
-            if (registry == null || registry.getProtocolVersion() != 777) {
+            if (registry == null) {
+                throw new IllegalStateException("secondary packet registry is unavailable during channelActive");
+            }
+            if (registry.getProtocolVersion() != 777) {
+                System.out.println("[PlayerKernel] No custom S2C_LOGIN decoder installed for protocol "
+                        + registry.getProtocolVersion() + "; using the runtime registry.");
                 return;
             }
             final Class<?> registryImpl = Class.forName(
@@ -269,6 +274,7 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
             );
             register.setAccessible(true);
             register.invoke(registry, MCPackets.S2C_LOGIN, (Supplier<Packet>) S2CLoginPlayPacket::new);
+            System.out.println("[PlayerKernel] Isolated protocol 777 S2C_LOGIN decoder registered.");
         } catch (final Throwable error) {
             throw new IllegalStateException("failed to install the protocol 777 S2C_LOGIN decoder", error);
         }
