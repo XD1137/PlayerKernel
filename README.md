@@ -58,6 +58,30 @@ The core transport boundary consists of:
 
 The runtime is covered by fake-transport tests, including asynchronous connect, inbound/outbound packet flow, connect failure, and close-during-connect. No real network adapter is included yet.
 
+## ViaProxy adapter
+
+The optional `:viaproxy-adapter` module binds the core transport SPI to ViaProxy's
+`ProxyConnection`, `Proxy2ServerChannelInitializer`, Netty channel, and NetMinecraft
+packet registry. It deliberately creates a second `ProxyConnection` on the primary
+client channel without calling `setClientVersion()`, which would replace the primary
+client-channel packet registry.
+
+The adapter is excluded from the default core build. Compile it against the exact
+ViaProxy runtime jar used by the local proxy installation:
+
+```powershell
+gradle -PviaProxyJar="E:\\path\\to\\ViaProxy.jar" :viaproxy-adapter:build
+```
+
+The resulting plugin jar includes the transport-neutral PlayerKernel core classes.
+Its initial integration harness performs a second STATUS handshake/request/ping after
+a client login, then closes the secondary session. This validates the adapter and event
+bridge before migrating the independently tested LOGIN/CONFIGURATION flow.
+
+The ViaProxy adapter is intentionally compiled against a user-supplied runtime jar
+rather than a guessed Maven coordinate or a separately versioned set of ViaProxy
+internals. The default Java-only core build remains independent of ViaProxy.
+
 ## Project layout
 
 - src/main/java/dev/xd1137/playerkernel: transport-neutral API and core.
