@@ -33,6 +33,14 @@ class BackendSessionTest {
     }
 
     @Test
+    void permitsLegacyLoginToTransitionDirectlyToPlay() {
+        final BackendSession session = connectedSession();
+        session.advanceProtocolState(ProtocolState.LOGIN);
+        session.advanceProtocolState(ProtocolState.PLAY);
+        assertEquals(ProtocolState.PLAY, session.protocolState());
+    }
+
+    @Test
     void permitsStatusHandshakeAsAnAlternativeToLogin() {
         final BackendSession session = connectedSession();
         session.advanceProtocolState(ProtocolState.STATUS);
