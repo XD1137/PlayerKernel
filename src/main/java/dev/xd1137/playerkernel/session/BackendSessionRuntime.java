@@ -23,7 +23,7 @@ public final class BackendSessionRuntime<P> implements AutoCloseable {
 
     private BackendConnection<P> connection;
     private CompletableFuture<Void> connectFuture;
-    private boolean closeStarted;
+    private CompletableFuture<Void> closeFuture;
 
     public BackendSessionRuntime(
             final BackendSession session,
@@ -80,9 +80,6 @@ public final class BackendSessionRuntime<P> implements AutoCloseable {
                 if (!closeImmediately) {
                     this.connection = connected;
                     this.session.markConnected();
-                } else if (this.session.lifecycleState() == SessionLifecycleState.CLOSING) {
-                    this.connection = connected;
-                }
             }
 
             if (closeImmediately) {
@@ -139,34 +136,50 @@ public final class BackendSessionRuntime<P> implements AutoCloseable {
 
     /** Closes this session and its owned backend connection. Safe to call more than once. */
     public CompletionStage<Void> closeAsync() {
-        final CompletionStage<Void> pendingConnect;
         final BackendConnection<P> current;
+        final CompletableFuture<Void> pendingConnect;
+        final CompletableFuture<Void> result;
         synchronized (this) {
-            if (this.closeStarted || !this.session.beginClose()) {
+            if (this.closeFuture != null) {
+                return this.closeFuture;
+            }
+            if (!this.session.beginClose()) {
                 return CompletableFuture.completedFuture(null);
             }
-            this.closeStarted = true;
+            result = new CompletableFuture<>();
+            this.closeFuture = result;
             current = this.connection;
             pendingConnect = current == null ? this.connectFuture : null;
             if (current == null && pendingConnect == null) {
                 this.session.markClosed();
-                return CompletableFuture.completedFuture(null);
+                result.complete(null);
+                return result;
             }
         }
 
+        final CompletionStage<Void> closing;
         if (current != null) {
-            return this.closeConnection(current);
-        }
-        return pendingConnect.handle((ignored, error) -> null).thenCompose(ignored -> {
-            final BackendConnection<P> established;
-            synchronized (this) {
-                established = this.connection;
+            closing = this.closeConnection(current);
+        } else {
+            closing = pendingConnect.handle((ignored, error) -> null).thenCompose(ignored -> {
+                final BackendConnection<P> established;
+                synchronized (this) {
+                    established = this.connection;
+                }
                 if (established == null) {
                     return CompletableFuture.completedFuture(null);
                 }
+                return this.closeConnection(established);
+            });
+        }
+        closing.whenComplete((ignored, error) -> {
+            if (error == null) {
+                result.complete(null);
+            } else {
+                result.completeExceptionally(error);
             }
-            return this.closeConnection(established);
         });
+        return result;
     }
 
     @Override
