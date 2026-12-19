@@ -1,6 +1,5 @@
 package dev.xd1137.playerkernel.viaproxy;
 
-import dev.xd1137.playerkernel.packet.Packet;
 import dev.xd1137.playerkernel.session.BackendSessionRegistry;
 import net.raphimc.viaproxy.ViaProxy;
 import net.raphimc.viaproxy.plugins.ViaProxyPlugin;
