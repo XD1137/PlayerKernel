@@ -23,7 +23,7 @@ class BackendSessionRuntimeTest {
         final BackendSession session = new BackendSession(new BackendEndpoint("localhost", 25565));
         final FakeConnection connection = new FakeConnection();
         final FakeTransport transport = new FakeTransport(
-                CompletableFuture.completedFuture(connection)
+                CompletableFuture.<BackendConnection<String>>completedFuture(connection)
         );
         final BackendSessionRuntime<String> runtime = new BackendSessionRuntime<>(session, transport);
         final List<PacketEnvelope<String>> received = new ArrayList<>();
@@ -88,7 +88,7 @@ class BackendSessionRuntimeTest {
     void rejectsPacketsThatBelongToAnotherSessionOrHaveWrongDirection() {
         final BackendSession session = new BackendSession(new BackendEndpoint("localhost", 25565));
         final FakeTransport transport = new FakeTransport(
-                CompletableFuture.completedFuture(new FakeConnection())
+                CompletableFuture.<BackendConnection<String>>completedFuture(new FakeConnection())
         );
         final BackendSessionRuntime<String> runtime = new BackendSessionRuntime<>(session, transport);
         runtime.connect().toCompletableFuture().join();
