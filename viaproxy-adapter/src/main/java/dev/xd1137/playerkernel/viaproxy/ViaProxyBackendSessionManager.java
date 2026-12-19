@@ -131,7 +131,7 @@ public final class ViaProxyBackendSessionManager {
         final BackendSessionHandle<Packet> handle = runtime.handle();
         final CompletableFuture<Void> ready = new CompletableFuture<>();
         final ViaProxyBackendSession publicSession = new ViaProxyBackendSession(handle, transport, this, ready);
-        final ManagedSession managedSession = new ManagedSession(session, transport, runtime, publicSession, primary, loginHello);
+        final ManagedSession managedSession = new ManagedSession(session, transport, runtime, publicSession, primary, loginHello, ready);
         if (this.managed.putIfAbsent(session.id(), managedSession) != null) {
             throw new IllegalStateException("generated duplicate backend session ID");
         }
@@ -446,7 +446,7 @@ public final class ViaProxyBackendSessionManager {
         private final ProxyConnection primary;
         private final AtomicBoolean terminating = new AtomicBoolean();
         private final AtomicBoolean connecting = new AtomicBoolean();
-        private final CompletableFuture<Void> ready = new CompletableFuture<>();
+        private final CompletableFuture<Void> ready;
         private final C2SLoginHelloPacket loginHello;
         private final java.util.concurrent.CopyOnWriteArrayList<PacketRoutingSubscription> routes =
                 new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -459,7 +459,8 @@ public final class ViaProxyBackendSessionManager {
                 final BackendSessionRuntime<Packet> runtime,
                 final ViaProxyBackendSession publicSession,
                 final ProxyConnection primary,
-                final C2SLoginHelloPacket loginHello
+                final C2SLoginHelloPacket loginHello,
+                final CompletableFuture<Void> ready
         ) {
             this.session = session;
             this.transport = transport;
@@ -467,6 +468,7 @@ public final class ViaProxyBackendSessionManager {
             this.publicSession = publicSession;
             this.primary = primary;
             this.loginHello = loginHello;
+            this.ready = ready;
         }
     }
 }
