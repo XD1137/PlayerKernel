@@ -33,8 +33,9 @@ These are integration experiment results, not yet a public PlayerKernel API or a
 2. Implement the ViaProxy adapter using the verified secondary-connection construction path.
 3. Add packet event dispatch for both decoded packets and raw/unknown packets.
 4. Add explicit session lifecycle and outbound packet APIs.
-5. Validate bidirectional PLAY traffic and isolation against real clients/backends.
-6. Document supported protocol/runtime combinations and compatibility boundaries.
+5. Validate LOGIN and CONFIGURATION on the formal adapter against a real backend.
+6. Validate sustained bidirectional PLAY traffic and isolation against real clients/backends.
+7. Document supported protocol/runtime combinations and compatibility boundaries.
 
 ## Session core
 
@@ -45,7 +46,7 @@ The transport-neutral session model currently includes:
 - `SessionLifecycleState`: NEW, CONNECTING, CONNECTED, CLOSING, CLOSED, and FAILED.
 - Lifecycle and protocol state are independent. A connected session advances through HANDSHAKING to STATUS or LOGIN, then LOGIN to CONFIGURATION to PLAY.
 
-The session model does not own a socket yet. The upcoming transport SPI will connect this state model to a ViaProxy-backed implementation without adding ViaProxy or Netty dependencies to the core.
+The session model does not depend on a socket implementation. The transport SPI connects it to a ViaProxy-backed implementation without adding ViaProxy or Netty dependencies to the core.
 
 ## Transport SPI
 
@@ -56,7 +57,7 @@ The core transport boundary consists of:
 - `PacketReceiver<P>`: receives clientbound packet envelopes from that backend.
 - `BackendSessionRuntime<P>`: owns one session's transport connection, validates session identity and packet direction, and publishes inbound packets through the session event dispatcher.
 
-The runtime is covered by fake-transport tests, including asynchronous connect, inbound/outbound packet flow, connect failure, and close-during-connect. No real network adapter is included yet.
+The runtime is covered by fake-transport tests, including asynchronous connect, inbound/outbound packet flow, connect failure, unexpected remote close, and close-during-connect.
 
 ## ViaProxy adapter
 
@@ -74,9 +75,24 @@ gradle -PviaProxyJar="E:\\path\\to\\ViaProxy.jar" :viaproxy-adapter:build
 ```
 
 The resulting plugin jar includes the transport-neutral PlayerKernel core classes.
-Its initial integration harness performs a second STATUS handshake/request/ping after
-a client login, then closes the secondary session. This validates the adapter and event
-bridge before migrating the independently tested LOGIN/CONFIGURATION flow.
+The adapter now creates an independent offline-mode identity and drives a second
+HANDSHAKING -> LOGIN -> CONFIGURATION -> PLAY session through the core
+`BackendSessionRuntime`. It handles login compression, Login Success/Acknowledged,
+Known Packs, Cookie Request, Configuration KeepAlive, Finish Configuration, and
+Play KeepAlive. The session remains alive in PLAY until the backend or primary client
+connection closes.
+
+The secondary NetMinecraft registry also receives an isolated protocol 777
+(`26.3`) `S2C_LOGIN` decoder. This is necessary because the tested NetMinecraft
+registry maps that packet ID but does not provide its decoder. The decoder is installed
+only on the secondary channel and retains the full packet fields for envelope creation.
+
+The independent STATUS round-trip was compiled and exercised against the local
+ViaProxy runtime. The new LOGIN-to-PLAY adapter migration is committed but still
+requires compilation against that same local ViaProxy jar and a real backend login
+before it can be considered verified. Offline-mode is the supported initial path;
+servers requiring online encryption authentication are detected and the secondary
+session is closed without attempting to impersonate the primary player's credentials.
 
 The ViaProxy adapter is intentionally compiled against a user-supplied runtime jar
 rather than a guessed Maven coordinate or a separately versioned set of ViaProxy
