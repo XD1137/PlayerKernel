@@ -212,9 +212,16 @@ All PlayerKernel adapter diagnostics use aligned columns and a stable prefix:
 
 Lifecycle and protocol transitions are logged by default. Packet-by-packet details
 are disabled by default; enable them with the JVM property
-`-Dplayerkernel.log.packetTrace=true`. When enabled, the adapter logs inbound packet
-types and route match/send results. Route counters are summarized every 30 seconds
-while a route is active and once more when it is removed or the session closes.
+`-Dplayerkernel.log.packetTrace=true` on the ViaProxy JVM. When enabled, the adapter
+logs inbound PLAY packet metadata (direction, protocol state/version, packet ID,
+mapped type, decoder class, and payload length) before publishing the envelope to
+subscribers. It does not dump raw payload bytes or alter packet forwarding. The
+protocol 777 rotation decoders additionally log entity ID, on-ground state, raw
+Angle bytes, and converted degrees. This trace can be noisy on busy backends and
+should normally remain disabled outside focused diagnostics. Route match/send
+results are also logged when routing is active. Route counters are summarized
+every 30 seconds while a route is active and once more when it is removed or the
+session closes.
 
 The ViaProxy adapter is intentionally compiled against a user-supplied runtime jar
 rather than a guessed Maven coordinate or a separately versioned set of ViaProxy
