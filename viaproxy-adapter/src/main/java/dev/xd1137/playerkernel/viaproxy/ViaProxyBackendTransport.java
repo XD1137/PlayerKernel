@@ -51,6 +51,7 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
     private final Executor connectExecutor;
     private final GameProfile loginProfile;
     private final C2SLoginHelloPacket loginHello;
+    private final String playerName;
     private final AtomicReference<ProxyConnection> secondary = new AtomicReference<>();
 
     public ViaProxyBackendTransport(final ProxyConnection primary, final UUID sessionId) {
@@ -81,6 +82,27 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
             final C2SLoginHelloPacket loginHello,
             final Executor connectExecutor
     ) {
+        this(primary, sessionId, loginProfile, loginHello, connectExecutor, "-");
+    }
+
+    public ViaProxyBackendTransport(
+            final ProxyConnection primary,
+            final UUID sessionId,
+            final GameProfile loginProfile,
+            final C2SLoginHelloPacket loginHello,
+            final String playerName
+    ) {
+        this(primary, sessionId, loginProfile, loginHello, ForkJoinPool.commonPool(), playerName);
+    }
+
+    public ViaProxyBackendTransport(
+            final ProxyConnection primary,
+            final UUID sessionId,
+            final GameProfile loginProfile,
+            final C2SLoginHelloPacket loginHello,
+            final Executor connectExecutor,
+            final String playerName
+    ) {
         this.primary = Objects.requireNonNull(primary, "primary");
         this.sessionId = Objects.requireNonNull(sessionId, "sessionId");
         if ((loginProfile == null) != (loginHello == null)) {
@@ -89,6 +111,7 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
         this.loginProfile = loginProfile;
         this.loginHello = loginHello;
         this.connectExecutor = Objects.requireNonNull(connectExecutor, "connectExecutor");
+        this.playerName = Objects.requireNonNull(playerName, "playerName");
     }
 
     @Override
@@ -188,7 +211,7 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
                                     context.channel(),
                                     packet
                             );
-                            PlayerKernelLog.inboundPacket(envelope);
+                            PlayerKernelLog.inboundPacket(envelope, ViaProxyBackendTransport.this.playerName);
                             receiver.receive(envelope);
                         }
 
