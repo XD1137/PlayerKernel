@@ -166,8 +166,19 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
 
             connectFuture.addListener((ChannelFutureListener) future -> {
                 if (!future.isSuccess()) {
+                    closeSecondary(created);
                     receiver.onFailure(future.cause());
                     result.completeExceptionally(future.cause());
+                    return;
+                }
+
+                if (!future.channel().isActive()) {
+                    final IllegalStateException error = new IllegalStateException(
+                            "secondary backend channel closed before connect completion"
+                    );
+                    closeSecondary(created);
+                    receiver.onFailure(error);
+                    result.completeExceptionally(error);
                     return;
                 }
 
@@ -184,6 +195,10 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
                 result.complete(new ViaProxyBackendConnection(created, this.sessionId, receiver));
             });
         } catch (final Throwable error) {
+            final ProxyConnection created = this.secondary.get();
+            if (created != null) {
+                closeSecondary(created);
+            }
             receiver.onFailure(error);
             result.completeExceptionally(error);
         }
