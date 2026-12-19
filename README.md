@@ -184,10 +184,13 @@ Known Packs, Cookie Request, Configuration KeepAlive, Finish Configuration, and
 Play KeepAlive. The session remains alive in PLAY until the backend or primary client
 connection closes.
 
-The secondary NetMinecraft registry also receives an isolated protocol 777
-(`26.3`) `S2C_LOGIN` decoder. This is necessary because the tested NetMinecraft
-registry maps that packet ID but does not provide its decoder. The decoder is installed
-only on the secondary channel and retains the full packet fields for envelope creation.
+The secondary NetMinecraft registry also receives isolated protocol 777
+(`26.3`) decoders for `S2C_LOGIN`, `S2C_MOVE_ENTITY_ROT`, and `S2C_ROTATE_HEAD`.
+NetMinecraft maps these packet IDs but its default registry does not install their
+decoders. The additions are installed only on the secondary channel. The two PLAY
+rotation decoders preserve their raw Angle bytes and expose degree helpers; all other
+unregistered PLAY packets continue through the event API as `UnknownPacket` envelopes
+with their mapped type (when known), packet ID, and raw payload intact.
 
 The independent STATUS round-trip and LOGIN/CONFIGURATION/PLAY adapter
 have been exercised against the local ViaProxy runtime. The adapter CI also compiles
