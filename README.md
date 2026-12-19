@@ -211,9 +211,11 @@ All PlayerKernel adapter diagnostics use aligned columns and a stable prefix:
 ```
 
 Lifecycle and protocol transitions are logged by default. Packet-by-packet details
-are disabled by default; enable them with the JVM property
-`debug.packet_trace=true` in `plugins/NekoGate/config.properties` on the ViaProxy JVM. When enabled, the adapter
-logs inbound PLAY packet metadata (direction, protocol state/version, packet ID,
+are controlled by `debug.packet_trace` in `plugins/NekoGate/config.properties`.
+NekoGate adds this option as `true` to new and migrated configurations; set it to
+`false` to disable packet tracing. PlayerKernel fails closed (tracing disabled)
+when the config file or key is unavailable. When enabled, the adapter logs inbound
+PLAY packet metadata (direction, protocol state/version, packet ID,
 mapped type, decoder class, and payload length) before publishing the envelope to
 subscribers. It does not dump raw payload bytes or alter packet forwarding. The
 protocol 777 rotation decoders additionally log entity ID, on-ground state, raw
