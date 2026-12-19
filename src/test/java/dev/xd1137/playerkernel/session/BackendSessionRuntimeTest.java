@@ -85,6 +85,24 @@ class BackendSessionRuntimeTest {
     }
 
     @Test
+    void unexpectedRemoteCloseFailsSessionButStillAllowsResourceCleanup() {
+        final FakeConnection connection = new FakeConnection();
+        final FakeTransport transport = new FakeTransport(
+                CompletableFuture.<BackendConnection<String>>completedFuture(connection)
+        );
+        final BackendSession session = new BackendSession(new BackendEndpoint("localhost", 25565));
+        final BackendSessionRuntime<String> runtime = new BackendSessionRuntime<>(session, transport);
+
+        runtime.connect().toCompletableFuture().join();
+        transport.receiver.onClosed();
+
+        assertEquals(SessionLifecycleState.FAILED, session.lifecycleState());
+        runtime.closeAsync().toCompletableFuture().join();
+        assertEquals(1, connection.closeCalls.get());
+        assertEquals(SessionLifecycleState.FAILED, session.lifecycleState());
+    }
+
+    @Test
     void rejectsPacketsThatBelongToAnotherSessionOrHaveWrongDirection() {
         final BackendSession session = new BackendSession(new BackendEndpoint("localhost", 25565));
         final FakeTransport transport = new FakeTransport(
