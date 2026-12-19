@@ -99,12 +99,12 @@ class BackendSessionRuntimeTest {
         assertThrows(IllegalArgumentException.class, () -> transport.receiver.receive(
                 packet(session.id(), PacketDirection.SERVERBOUND, "wrong-direction")
         ));
-        assertThrows(IllegalArgumentException.class, () -> runtime.send(
+        assertThrows(java.util.concurrent.CompletionException.class, () -> runtime.send(
                 packet(UUID.randomUUID(), PacketDirection.SERVERBOUND, "foreign")
-        ));
-        assertThrows(IllegalArgumentException.class, () -> runtime.send(
+        ).toCompletableFuture().join());
+        assertThrows(java.util.concurrent.CompletionException.class, () -> runtime.send(
                 packet(session.id(), PacketDirection.CLIENTBOUND, "wrong-direction")
-        ));
+        ).toCompletableFuture().join());
     }
 
     private static PacketEnvelope<String> packet(
