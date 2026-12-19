@@ -49,7 +49,7 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
                 + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         try {
             final ViaProxyBackendSession session = SESSION_MANAGER.createOfflineSession(primary, playerName);
-            session.ready().whenComplete((ignored, error) -> {
+            session.connect().whenComplete((ignored, error) -> {
                 if (error != null) {
                     System.out.println("[PlayerKernel] Default secondary session failed: " + error);
                 } else {
