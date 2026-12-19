@@ -81,6 +81,60 @@ Packet envelopes must belong to that session, be marked `SERVERBOUND`, and match
 secondary connection's current protocol version and protocol state. Packet forwarding to the
 primary client is deliberately not implicit.
 
+## Creating ViaProxy backend sessions
+
+The ViaProxy adapter exposes a reusable session manager:
+
+```java
+ViaProxyBackendSession session =
+        PlayerKernelViaProxyPlugin.manager().createOfflineSession(
+                primaryProxyConnection,
+                new BackendEndpoint("127.0.0.1", 25570),
+                "WorkerBot"
+        );
+
+session.subscribe(envelope -> {
+    // Inspect clientbound packets from this independent backend session.
+    System.out.println(envelope.protocolState() + " " + envelope.packetType());
+});
+
+session.ready().whenComplete((ignored, error) -> {
+    if (error != null) {
+        error.printStackTrace();
+        return;
+    }
+    System.out.println("Secondary LOGIN hello sent");
+});
+
+// Send a NetMinecraft Packet after the relevant protocol phase is active:
+// session.send(packet);
+
+// Close this session without closing the primary client connection.
+session.closeAsync();
+```
+
+`createOfflineSession(primary, playerName)` targets the primary connection's current
+backend. The overload accepting `BackendEndpoint` selects another host and port.
+The secondary connection currently inherits the primary ViaProxy connection's
+negotiated server protocol version; use a target backend with a compatible protocol.
+Each session has its own offline-mode username/UUID. This API does not copy the
+primary player's authenticated identity and intentionally closes if the target
+requires online-mode encryption.
+
+The returned `ViaProxyBackendSession` is available immediately, allowing packet
+subscriptions before the asynchronous connection starts delivering LOGIN packets.
+`ready()` completes after the secondary TCP connection and initial LOGIN hello are
+sent; it does not mean the server has completed LOGIN or CONFIGURATION. Observe
+`lifecycleState()` and `protocolState()` for those later transitions. `send(Packet)`
+creates an envelope from the secondary channel's current NetMinecraft registry.
+`send(PacketEnvelope<Packet>)` is available when an application needs explicit
+packet metadata or raw-payload handling.
+
+The plugin currently retains its automatic `PKProbe` session on each client login
+as an integration smoke test. Applications can create additional named sessions
+through the manager. The manager closes all sessions when the ViaProxy plugin is
+disabled.
+
 ## ViaProxy adapter
 
 The optional `:viaproxy-adapter` module binds the core transport SPI to ViaProxy's
@@ -123,7 +177,7 @@ internals. The default Java-only core build remains independent of ViaProxy.
 ## Project layout
 
 - src/main/java/dev/xd1137/playerkernel: transport-neutral API and core.
-- ViaProxy-specific integration will live in a separate package and will be added only after its dependency and runtime contracts are pinned down.
+- ViaProxy-specific integration lives in the optional `viaproxy-adapter` module.
 - src/test: deterministic unit tests for the core.
 
 ## Build
