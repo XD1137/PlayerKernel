@@ -54,6 +54,14 @@ public final class BackendSessionHandle<P> {
         return this.runtime.packetEvents().subscribe(listener);
     }
 
+    /** Subscribe with a callback-failure handler; listener failures do not interrupt packet dispatch. */
+    public PacketEventDispatcher.Subscription subscribe(
+            final Consumer<PacketEnvelope<P>> listener,
+            final Consumer<Throwable> errorHandler
+    ) {
+        return this.runtime.packetEvents().subscribe(listener, errorHandler);
+    }
+
     /** Send a serverbound packet through this session's owned backend connection. */
     public CompletionStage<Void> send(final PacketEnvelope<P> packet) {
         return this.runtime.send(packet);
