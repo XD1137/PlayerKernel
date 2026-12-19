@@ -36,6 +36,17 @@ These are integration experiment results, not yet a public PlayerKernel API or a
 5. Validate bidirectional PLAY traffic and isolation against real clients/backends.
 6. Document supported protocol/runtime combinations and compatibility boundaries.
 
+## Session core
+
+The transport-neutral session model currently includes:
+
+- `BackendEndpoint`: validated host/port value object.
+- `BackendSession`: stable session ID, endpoint, lifecycle state, protocol state, and failure cause.
+- `SessionLifecycleState`: NEW, CONNECTING, CONNECTED, CLOSING, CLOSED, and FAILED.
+- Lifecycle and protocol state are independent. A connected session advances through HANDSHAKING to STATUS or LOGIN, then LOGIN to CONFIGURATION to PLAY.
+
+The session model does not own a socket yet. The upcoming transport SPI will connect this state model to a ViaProxy-backed implementation without adding ViaProxy or Netty dependencies to the core.
+
 ## Project layout
 
 - src/main/java/dev/xd1137/playerkernel: transport-neutral API and core.
