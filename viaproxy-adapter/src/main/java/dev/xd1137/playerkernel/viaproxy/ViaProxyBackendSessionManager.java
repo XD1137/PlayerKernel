@@ -3,6 +3,7 @@ package dev.xd1137.playerkernel.viaproxy;
 import com.mojang.authlib.GameProfile;
 import dev.xd1137.playerkernel.packet.PacketDirection;
 import dev.xd1137.playerkernel.packet.PacketEnvelope;
+import dev.xd1137.playerkernel.packet.PacketEventDispatcher;
 import dev.xd1137.playerkernel.packet.ProtocolState;
 import dev.xd1137.playerkernel.session.BackendEndpoint;
 import dev.xd1137.playerkernel.session.BackendSession;
