@@ -258,13 +258,13 @@ public final class ViaProxyBackendSessionManager {
         if (managedSession.subscription != null) {
             managedSession.subscription.close();
         }
+        if (cause != null) {
+            managedSession.session.markFailed(cause);
+        }
         final CompletionStage<Void> closing = managedSession.runtime.closeAsync();
         closing.whenComplete((ignored, error) -> {
             this.managed.remove(managedSession.session.id(), managedSession);
             this.registry.remove(managedSession.session.id(), managedSession.publicSession.handle());
-            if (cause != null) {
-                managedSession.session.markFailed(cause);
-            }
             if (error != null) {
                 managedSession.closeFuture.completeExceptionally(error);
             } else {
