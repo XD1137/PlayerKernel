@@ -28,7 +28,10 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
 
     @Override
     public void onEnable() {
-        System.out.println("[PlayerKernel] ViaProxy adapter loaded; backend session API ready.");
+        PlayerKernelLog.plugin(
+                "ENABLED",
+                "backend-session-api=ready packet-trace=" + PlayerKernelLog.packetTraceEnabled()
+        );
         ViaProxy.EVENT_MANAGER.register(
                 (Consumer<ClientLoggedInEvent>) event -> this.startDefaultProbe(event.getProxyConnection()),
                 ClientLoggedInEvent.class
@@ -39,7 +42,7 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
     public void onDisable() {
         SESSION_MANAGER.closeAll().whenComplete((ignored, error) -> {
             if (error != null) {
-                System.out.println("[PlayerKernel] Failed to close all backend sessions: " + error);
+                PlayerKernelLog.plugin("SHUTDOWN_FAILED", "error=" + error);
             }
         });
     }
@@ -51,14 +54,13 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
             final ViaProxyBackendSession session = SESSION_MANAGER.createOfflineSession(primary, playerName);
             session.connect().whenComplete((ignored, error) -> {
                 if (error != null) {
-                    System.out.println("[PlayerKernel] Default secondary session failed: " + error);
-                } else {
-                    System.out.println("[PlayerKernel] Default secondary session entered LOGIN: "
-                            + session.id() + " (" + playerName + ")");
+                    PlayerKernelLog.lifecycle(
+                            session.id(), playerName, "CONNECT_FAILED", "error=" + error
+                    );
                 }
             });
         } catch (final Throwable error) {
-            System.out.println("[PlayerKernel] Could not create default secondary session: " + error);
+            PlayerKernelLog.plugin("PROBE_CREATE_FAILED", "player=" + playerName + " error=" + error);
         }
     }
 }
