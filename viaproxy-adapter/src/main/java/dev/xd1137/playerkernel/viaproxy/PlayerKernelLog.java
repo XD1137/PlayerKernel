@@ -86,11 +86,11 @@ final class PlayerKernelLog {
                     .append(" pitchRaw=").append(Byte.toUnsignedInt(rotation.pitch()))
                     .append(" yawDegrees=").append(String.format(Locale.ROOT, "%.3f", rotation.yawDegrees()))
                     .append(" pitchDegrees=").append(String.format(Locale.ROOT, "%.3f", rotation.pitchDegrees()));
-        } else if (packet instanceof S2CPlayRotateHeadPacket rotation) {
-            detail.append(" entityId=").append(rotation.entityId())
-                    .append(" headYawRaw=").append(Byte.toUnsignedInt(rotation.headYaw()))
+        } else if (packet instanceof S2CPlayRotateHeadPacket headRotation) {
+            detail.append(" entityId=").append(headRotation.entityId())
+                    .append(" headYawRaw=").append(Byte.toUnsignedInt(headRotation.headYaw()))
                     .append(" headYawDegrees=")
-                    .append(String.format(Locale.ROOT, "%.3f", rotation.headYawDegrees()));
+                    .append(String.format(Locale.ROOT, "%.3f", headRotation.headYawDegrees()));
         }
 
         write("PACKET", envelope.sessionId(), "-", "INBOUND", detail.toString());
