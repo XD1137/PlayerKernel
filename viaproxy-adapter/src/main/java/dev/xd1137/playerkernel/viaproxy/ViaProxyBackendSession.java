@@ -11,6 +11,7 @@ import net.raphimc.netminecraft.packet.Packet;
 import java.util.Objects;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Application-facing ViaProxy backend session.
@@ -21,15 +22,18 @@ import java.util.function.Consumer;
 public final class ViaProxyBackendSession {
     private final BackendSessionHandle<Packet> handle;
     private final ViaProxyBackendTransport transport;
+    private final ViaProxyBackendSessionManager manager;
     private final CompletionStage<Void> ready;
 
     ViaProxyBackendSession(
             final BackendSessionHandle<Packet> handle,
             final ViaProxyBackendTransport transport,
+            final ViaProxyBackendSessionManager manager,
             final CompletionStage<Void> ready
     ) {
         this.handle = Objects.requireNonNull(handle, "handle");
         this.transport = Objects.requireNonNull(transport, "transport");
+        this.manager = Objects.requireNonNull(manager, "manager");
         this.ready = Objects.requireNonNull(ready, "ready");
     }
 
@@ -53,6 +57,22 @@ public final class ViaProxyBackendSession {
             final Consumer<Throwable> errorHandler
     ) {
         return this.handle.subscribe(listener, errorHandler);
+    }
+
+    /**
+     * Forwards matching packets from the primary client's serverbound stream into this
+     * secondary session. The primary packet continues to its original backend unchanged.
+     */
+    public PacketRoutingSubscription routePrimaryPackets(final Predicate<Packet> filter) {
+        return this.manager.routePrimaryPackets(this.id(), filter, Throwable::printStackTrace);
+    }
+
+    /** Same as routePrimaryPackets(Predicate), with an explicit asynchronous send-error handler. */
+    public PacketRoutingSubscription routePrimaryPackets(
+            final Predicate<Packet> filter,
+            final Consumer<Throwable> errorHandler
+    ) {
+        return this.manager.routePrimaryPackets(this.id(), filter, errorHandler);
     }
 
     /** Sends a typed NetMinecraft packet using the secondary channel's current registry. */
