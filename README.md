@@ -59,6 +59,28 @@ The core transport boundary consists of:
 
 The runtime is covered by fake-transport tests, including asynchronous connect, inbound/outbound packet flow, connect failure, unexpected remote close, and close-during-connect.
 
+## Application session API
+
+`BackendSessionRuntime.handle()` returns a transport-neutral `BackendSessionHandle<P>`
+for application code. The handle exposes:
+
+- stable session ID and backend endpoint;
+- lifecycle state, protocol state, connection status, and failure cause;
+- `subscribe(Consumer<PacketEnvelope<P>>)` for clientbound packets;
+- `send(PacketEnvelope<P>)` for serverbound packets;
+- `closeAsync()` for orderly shutdown.
+
+`BackendSessionRegistry<P>` provides thread-safe registration and lookup by session ID,
+a snapshot of active handles, and `closeAll()` for shutdown. It does not expose or transfer
+ownership of the underlying transport connection.
+
+The ViaProxy adapter publishes its active session registry through
+`PlayerKernelViaProxyPlugin.sessions()`. An application can find a handle by ID,
+subscribe to its inbound packets, inspect its state, and send packets through the handle.
+Packet envelopes must belong to that session, be marked `SERVERBOUND`, and match the
+secondary connection's current protocol version and protocol state. Packet forwarding to the
+primary client is deliberately not implicit.
+
 ## ViaProxy adapter
 
 The optional `:viaproxy-adapter` module binds the core transport SPI to ViaProxy's
