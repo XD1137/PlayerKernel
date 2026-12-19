@@ -66,13 +66,13 @@ for application code. The handle exposes:
 
 - stable session ID and backend endpoint;
 - lifecycle state, protocol state, connection status, and failure cause;
-- `subscribe(Consumer<PacketEnvelope<P>>)` for clientbound packets;
+- `subscribe(Consumer<PacketEnvelope<P>>)` for clientbound packets, with an overload that accepts a callback-failure handler;
 - `send(PacketEnvelope<P>)` for serverbound packets;
 - `closeAsync()` for orderly shutdown.
 
 `BackendSessionRegistry<P>` provides thread-safe registration and lookup by session ID,
 a snapshot of active handles, and `closeAll()` for shutdown. It does not expose or transfer
-ownership of the underlying transport connection.
+ownership of the underlying transport connection. Listener exceptions are isolated from packet I/O; applications can supply an error handler per subscription.
 
 The ViaProxy adapter publishes its active session registry through
 `PlayerKernelViaProxyPlugin.sessions()`. An application can find a handle by ID,
