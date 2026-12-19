@@ -1,0 +1,51 @@
+# PlayerKernel
+
+PlayerKernel is an independent Minecraft backend-session runtime.
+
+The goal is to create, own, and manage backend sessions alongside an existing client session. A PlayerKernel session must have its own protocol state, packet pipeline, identity/login context, lifecycle, and packet I/O. It must not take ownership of or overwrite the primary client's ViaProxy session.
+
+## Design principles
+
+- **Independent session ownership:** every backend session owns its backend channel and protocol/session state.
+- **No implicit client forwarding:** receiving a packet on a kernel session does not automatically forward it to the primary client.
+- **Protocol-aware events:** packet events retain direction, connection state, protocol version, packet ID, mapped packet type, decoded packet (when available), and raw payload.
+- **Unknown packets remain useful:** an absent packet decoder must not discard the packet ID or raw payload.
+- **Event-loop safety:** the ViaProxy/Netty adapter is responsible for dispatching session I/O on the owning channel event loop.
+- **Explicit lifecycle:** connect, login, configuration, play, disconnect, and failure are observable state transitions.
+- **Test the core without a Minecraft server:** API and lifecycle behavior should have unit tests; protocol integration is tested separately.
+
+## Current verified foundation
+
+Experiments in the separate Temporary-test repository established that:
+
+1. ViaProxy's client-to-proxy and proxy-to-server channels are distinct.
+2. A second ProxyConnection can be bound to the existing client channel while opening its own backend channel, without replacing the primary connection's session attribute.
+3. The secondary connection can complete an independent STATUS request/ping round-trip.
+4. An offline-mode secondary session can complete LOGIN and CONFIGURATION and switch its own packet registry to PLAY.
+5. ViaCodec translates packets on the secondary pipeline. The remaining gameplay packet gaps were traced to NetMinecraft's decoder registry coverage, not a missing ViaCodec pass.
+6. NetMinecraft's UnknownPacket retains the packet ID and complete raw payload. The default registry does not yet decode most gameplay packet classes.
+
+These are integration experiment results, not yet a public PlayerKernel API or a claim that arbitrary gameplay packets can already be routed.
+
+## Development stages
+
+1. Establish a transport-neutral packet/session API and unit tests.
+2. Implement the ViaProxy adapter using the verified secondary-connection construction path.
+3. Add packet event dispatch for both decoded packets and raw/unknown packets.
+4. Add explicit session lifecycle and outbound packet APIs.
+5. Validate bidirectional PLAY traffic and isolation against real clients/backends.
+6. Document supported protocol/runtime combinations and compatibility boundaries.
+
+## Project layout
+
+- src/main/java/dev/xd1137/playerkernel: transport-neutral API and core.
+- ViaProxy-specific integration will live in a separate package and will be added only after its dependency and runtime contracts are pinned down.
+- src/test: deterministic unit tests for the core.
+
+## Build
+
+Requires JDK 21 and Gradle.
+
+    gradle clean test
+
+The project intentionally starts without a compile-time dependency on ViaProxy or NetMinecraft. This keeps the core API testable and prevents experimental reflection/runtime details from leaking into the public surface.
