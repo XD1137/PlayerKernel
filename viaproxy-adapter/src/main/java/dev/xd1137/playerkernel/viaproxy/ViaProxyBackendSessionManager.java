@@ -310,11 +310,20 @@ public final class ViaProxyBackendSessionManager {
         }
         try {
             final Runnable register = () -> {
-                if (!subscription.isClosed() && clientChannel.isOpen()
-                        && !target.terminating.get()
-                        && clientChannel.pipeline().context(MCPipeline.HANDLER_HANDLER_NAME) != null) {
-                    clientChannel.pipeline().addBefore(MCPipeline.HANDLER_HANDLER_NAME, handlerName, packetTap);
+                if (subscription.isClosed()) {
+                    return;
                 }
+                if (!clientChannel.isOpen() || target.terminating.get()) {
+                    subscription.close();
+                    return;
+                }
+                if (clientChannel.pipeline().context(MCPipeline.HANDLER_HANDLER_NAME) == null) {
+                    subscription.close();
+                    reportRouteError(errorHandler,
+                            new IllegalStateException("ViaProxy primary packet handler is not installed"));
+                    return;
+                }
+                clientChannel.pipeline().addBefore(MCPipeline.HANDLER_HANDLER_NAME, handlerName, packetTap);
             };
             if (clientChannel.eventLoop().inEventLoop()) {
                 register.run();
