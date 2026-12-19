@@ -65,7 +65,7 @@ final class PlayerKernelLog {
         final String safeName = playerName == null ? "-" : playerName;
         System.out.printf(
                 Locale.ROOT,
-                "%s [PlayerKernel] %-8s session=%-36s player=%-16s event=%-18s %s%n",
+                "%s [PlayerKernel] %-9s session=%-36s player=%-16s event=%-18s %s%n",
                 LocalTime.now().format(TIME),
                 category,
                 id,
