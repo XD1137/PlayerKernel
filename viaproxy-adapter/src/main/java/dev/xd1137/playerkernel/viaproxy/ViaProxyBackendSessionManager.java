@@ -270,6 +270,10 @@ public final class ViaProxyBackendSessionManager {
         });
         self.set(subscription);
         target.routes.add(subscription);
+        if (target.terminating.get()) {
+            subscription.close();
+            throw new IllegalStateException("backend session began closing while route was being registered");
+        }
         try {
             clientChannel.eventLoop().execute(() -> {
                 if (!subscription.isClosed() && clientChannel.isOpen()
