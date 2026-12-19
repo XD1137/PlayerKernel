@@ -12,8 +12,9 @@ import dev.xd1137.playerkernel.session.BackendSessionRegistry;
 import dev.xd1137.playerkernel.session.BackendSessionRuntime;
 import dev.xd1137.playerkernel.session.SessionLifecycleState;
 import io.netty.channel.Channel;
-import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelPromise;
 import net.raphimc.netminecraft.constants.ConnectionState;
 import net.raphimc.netminecraft.constants.MCPipeline;
 import net.raphimc.netminecraft.constants.IntendedState;
@@ -255,20 +256,24 @@ public final class ViaProxyBackendSessionManager {
         if (target == null || target.terminating.get()) {
             throw new IllegalStateException("backend session is not active");
         }
-        final Channel clientChannel = target.primary.getC2P();
-        if (clientChannel == null || !clientChannel.isOpen()) {
-            throw new IllegalStateException("primary client channel is not open");
+        final Channel primaryBackend = target.primary.getChannel();
+        if (primaryBackend == null || !primaryBackend.isOpen()) {
+            throw new IllegalStateException("primary backend channel is not open");
         }
 
         final String handlerName = "playerkernel-route-" + UUID.randomUUID();
-        final ChannelInboundHandlerAdapter packetTap = new ChannelInboundHandlerAdapter() {
+        final ChannelOutboundHandlerAdapter packetTap = new ChannelOutboundHandlerAdapter() {
             @Override
-            public void channelRead(final ChannelHandlerContext context, final Object message) throws Exception {
+            public void write(
+                    final ChannelHandlerContext context,
+                    final Object message,
+                    final ChannelPromise promise
+            ) throws Exception {
                 if (message instanceof Packet packet
                         && !target.terminating.get()
                         && target.session.lifecycleState() == SessionLifecycleState.CONNECTED
                         && target.session.protocolState() == ProtocolState.PLAY
-                        && target.primary.getC2pConnectionState() == ConnectionState.PLAY) {
+                        && target.primary.getP2sConnectionState() == ConnectionState.PLAY) {
                     try {
                         if (filter.test(packet)) {
                             final PacketEnvelope<Packet> encoded =
@@ -286,16 +291,16 @@ public final class ViaProxyBackendSessionManager {
                         reportRouteError(errorHandler, error);
                     }
                 }
-                context.fireChannelRead(message);
+                context.write(message, promise);
             }
         };
         final AtomicReference<PacketRoutingSubscription> self = new AtomicReference<>();
         final PacketRoutingSubscription subscription = new PacketRoutingSubscription(() -> {
             try {
-                if (clientChannel.eventLoop().inEventLoop()) {
-                    clientChannel.pipeline().remove(handlerName);
+                if (primaryBackend.eventLoop().inEventLoop()) {
+                    primaryBackend.pipeline().remove(handlerName);
                 } else {
-                    clientChannel.eventLoop().execute(() -> { if (clientChannel.pipeline().context(handlerName) != null) clientChannel.pipeline().remove(handlerName); });
+                    primaryBackend.eventLoop().execute(() -> { if (primaryBackend.pipeline().context(handlerName) != null) primaryBackend.pipeline().remove(handlerName); });
                 }
             } catch (final RuntimeException ignored) {
                 // The primary event loop may already be shutting down.
@@ -313,22 +318,22 @@ public final class ViaProxyBackendSessionManager {
                 if (subscription.isClosed()) {
                     return;
                 }
-                if (!clientChannel.isOpen() || target.terminating.get()) {
+                if (!primaryBackend.isOpen() || target.terminating.get()) {
                     subscription.close();
                     return;
                 }
-                if (clientChannel.pipeline().context(MCPipeline.HANDLER_HANDLER_NAME) == null) {
+                if (primaryBackend.pipeline().context(MCPipeline.HANDLER_HANDLER_NAME) == null) {
                     subscription.close();
                     reportRouteError(errorHandler,
                             new IllegalStateException("ViaProxy primary packet handler is not installed"));
                     return;
                 }
-                clientChannel.pipeline().addBefore(MCPipeline.HANDLER_HANDLER_NAME, handlerName, packetTap);
+                primaryBackend.pipeline().addBefore(MCPipeline.HANDLER_HANDLER_NAME, handlerName, packetTap);
             };
-            if (clientChannel.eventLoop().inEventLoop()) {
+            if (primaryBackend.eventLoop().inEventLoop()) {
                 register.run();
             } else {
-                clientChannel.eventLoop().execute(register);
+                primaryBackend.eventLoop().execute(register);
             }
         } catch (final RuntimeException error) {
             subscription.close();
