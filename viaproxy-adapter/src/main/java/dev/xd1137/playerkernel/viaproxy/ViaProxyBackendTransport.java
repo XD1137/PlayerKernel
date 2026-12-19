@@ -131,6 +131,25 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
         return connection == null ? null : connection.getChannel();
     }
 
+    /** Advances the translated client-side registry after a legacy LOGIN success (protocols before 764). */
+    public void advanceLegacyLoginToPlay() {
+        final ProxyConnection connection = this.secondary.get();
+        if (connection == null || connection.getChannel() == null) {
+            throw new IllegalStateException("secondary ViaProxy connection is not initialized");
+        }
+        final PacketRegistry registry = connection.getChannel()
+                .attr(MCPipeline.PACKET_REGISTRY_ATTRIBUTE_KEY).get();
+        if (registry == null) {
+            throw new IllegalStateException("secondary packet registry is not initialized");
+        }
+        if (registry.getProtocolVersion() >= 764
+                || registry.getConnectionState() != ConnectionState.LOGIN) {
+            throw new IllegalStateException("legacy LOGIN transition is not valid for protocol "
+                    + registry.getProtocolVersion() + " in state " + registry.getConnectionState());
+        }
+        connection.setP2sConnectionState(ConnectionState.PLAY);
+    }
+
     private void startConnect(
             final BackendEndpoint endpoint,
             final PacketReceiver<Packet> receiver,
