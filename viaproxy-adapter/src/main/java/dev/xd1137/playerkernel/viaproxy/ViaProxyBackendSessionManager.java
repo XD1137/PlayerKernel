@@ -163,7 +163,7 @@ public final class ViaProxyBackendSessionManager {
         final C2SLoginHelloPacket loginHello = managedSession.loginHello;
         runtime.connect().whenComplete((ignored, connectError) -> {
             if (connectError != null) {
-                ready.completeExceptionally(connectError);
+                managedSession.ready.completeExceptionally(connectError);
                 this.close(managedSession, connectError);
                 return;
             }
@@ -218,7 +218,7 @@ public final class ViaProxyBackendSessionManager {
                             transport.envelope(PacketDirection.SERVERBOUND, loginHello)))
                     .whenComplete((nothing, sendError) -> {
                         if (sendError != null) {
-                            ready.completeExceptionally(sendError);
+                            managedSession.ready.completeExceptionally(sendError);
                             this.close(managedSession, sendError);
                         } else {
                             ready.complete(null);
