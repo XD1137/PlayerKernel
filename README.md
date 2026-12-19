@@ -98,7 +98,7 @@ session.subscribe(envelope -> {
     System.out.println(envelope.protocolState() + " " + envelope.packetType());
 });
 
-session.ready().whenComplete((ignored, error) -> {
+session.connect().whenComplete((ignored, error) -> {
     if (error != null) {
         error.printStackTrace();
         return;
@@ -121,10 +121,10 @@ Each session has its own offline-mode username/UUID. This API does not copy the
 primary player's authenticated identity and intentionally closes if the target
 requires online-mode encryption.
 
-The returned `ViaProxyBackendSession` is available immediately, allowing packet
-subscriptions before the asynchronous connection starts delivering LOGIN packets.
-`ready()` completes after the secondary TCP connection and initial LOGIN hello are
-sent; it does not mean the server has completed LOGIN or CONFIGURATION. Observe
+The returned `ViaProxyBackendSession` is initially unconnected. Install packet
+subscriptions and optional primary-packet routes first, then call `connect()`.
+`connect()` (and `ready()`) completes after the secondary TCP connection and initial
+LOGIN hello are sent; it does not mean the server has completed LOGIN or CONFIGURATION. Observe
 `lifecycleState()` and `protocolState()` for those later transitions. `send(Packet)`
 creates an envelope from the secondary channel's current NetMinecraft registry.
 `send(PacketEnvelope<Packet>)` is available when an application needs explicit
@@ -133,13 +133,12 @@ packet metadata or raw-payload handling.
 A route can be enabled explicitly after the secondary session reaches PLAY:
 
 ```java
-session.ready().thenRun(() -> {
-    // The route activates only when both the primary and secondary sessions are in PLAY.
-    PacketRoutingSubscription route = session.routePrimaryPackets(
-            packet -> shouldMirrorToWorker(packet),
-            Throwable::printStackTrace
-    );
-});
+// Install the route before connecting so no early client packets are missed.
+PacketRoutingSubscription route = session.routePrimaryPackets(
+        packet -> shouldMirrorToWorker(packet),
+        Throwable::printStackTrace
+);
+session.connect();
 ```
 
 The router observes ViaProxy's primary `PacketHandler.handleC2P` path. Matching
