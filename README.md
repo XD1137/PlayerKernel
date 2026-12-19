@@ -141,9 +141,10 @@ PacketRoutingSubscription route = session.routePrimaryPackets(
 session.connect();
 ```
 
-The router inserts a dedicated inbound handler immediately before ViaProxy's primary
-client packet handler. Matching client-to-server packets continue to the original
-backend and a separately serialized
+The router inserts a dedicated outbound tap on the primary backend channel before its
+packet handler. It observes serverbound packets after ViaProxy's primary packet handlers
+have processed them. Matching client-to-server packets continue to the original backend
+and a separately serialized
 copy is sent to the selected secondary session. It does not steal packets from the
 primary connection, share mutable Packet instances between event loops, or forward
 secondary server responses to the primary client. Secondary clientbound packets remain
