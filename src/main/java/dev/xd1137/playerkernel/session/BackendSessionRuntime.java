@@ -5,6 +5,7 @@ import dev.xd1137.playerkernel.packet.PacketEnvelope;
 import dev.xd1137.playerkernel.packet.PacketEventDispatcher;
 import dev.xd1137.playerkernel.transport.BackendConnection;
 import dev.xd1137.playerkernel.transport.BackendTransport;
+import dev.xd1137.playerkernel.transport.PacketReceiver;
 
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -56,7 +57,7 @@ public final class BackendSessionRuntime<P> {
         final CompletionStage<BackendConnection<P>> attempt;
         try {
             attempt = Objects.requireNonNull(
-                    this.transport.connect(this.session.endpoint(), this::receive),
+                    this.transport.connect(this.session.endpoint(), this.inboundReceiver()),
                     "transport returned a null connect stage"
             );
         } catch (final Throwable error) {
@@ -181,6 +182,34 @@ public final class BackendSessionRuntime<P> {
             }
         });
         return result;
+    }
+
+    private PacketReceiver<P> inboundReceiver() {
+        return new PacketReceiver<>() {
+            @Override
+            public void receive(final PacketEnvelope<P> packet) {
+                BackendSessionRuntime.this.receive(packet);
+            }
+
+            @Override
+            public void onFailure(final Throwable cause) {
+                BackendSessionRuntime.this.session.markFailed(cause);
+            }
+
+            @Override
+            public void onClosed() {
+                synchronized (BackendSessionRuntime.this) {
+                    final SessionLifecycleState state = BackendSessionRuntime.this.session.lifecycleState();
+                    if (state == SessionLifecycleState.CLOSING) {
+                        BackendSessionRuntime.this.session.markClosed();
+                    } else if (state == SessionLifecycleState.CONNECTED) {
+                        BackendSessionRuntime.this.session.markFailed(
+                                new IllegalStateException("backend connection closed unexpectedly")
+                        );
+                    }
+                }
+            }
+        };
     }
 
     private void receive(final PacketEnvelope<P> packet) {
