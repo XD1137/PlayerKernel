@@ -77,13 +77,31 @@ public final class ViaProxyBackendSessionManager {
             final String playerName
     ) {
         Objects.requireNonNull(primary, "primary");
+        final Channel primaryBackend = primary.getChannel();
+        final SocketAddress remote = primaryBackend == null ? null : primaryBackend.remoteAddress();
+        if (!(remote instanceof InetSocketAddress address)) {
+            throw new IllegalStateException("primary ViaProxy backend address is unavailable");
+        }
+        return this.createOfflineSession(
+                primary,
+                new BackendEndpoint(address.getHostString(), address.getPort()),
+                playerName
+        );
+    }
+
+    /** Creates a session against an explicitly selected backend endpoint. */
+    public ViaProxyBackendSession createOfflineSession(
+            final ProxyConnection primary,
+            final BackendEndpoint endpoint,
+            final String playerName
+    ) {
+        Objects.requireNonNull(primary, "primary");
+        Objects.requireNonNull(endpoint, "endpoint");
         validatePlayerName(playerName);
 
         final Channel primaryBackend = primary.getChannel();
         final Channel clientChannel = primary.getC2P();
-        final SocketAddress remote = primaryBackend == null ? null : primaryBackend.remoteAddress();
-        if (!(remote instanceof InetSocketAddress address)
-                || clientChannel == null
+        if (clientChannel == null
                 || primary.getClientVersion() == null
                 || primary.getServerVersion() == null
                 || !clientChannel.isActive()
@@ -99,7 +117,6 @@ public final class ViaProxyBackendSessionManager {
         loginHello.uuid = offlineUuid;
         final GameProfile loginProfile = new GameProfile(offlineUuid, playerName);
 
-        final BackendEndpoint endpoint = new BackendEndpoint(address.getHostString(), address.getPort());
         final BackendSession session = new BackendSession(endpoint);
         final ViaProxyBackendTransport transport = new ViaProxyBackendTransport(
                 primary, session.id(), loginProfile, loginHello
@@ -146,8 +163,8 @@ public final class ViaProxyBackendSessionManager {
                 }
             }, 30, TimeUnit.SECONDS);
 
-            String handshakeHost = address.getHostString();
-            int handshakePort = address.getPort();
+            String handshakeHost = endpoint.host();
+            int handshakePort = endpoint.port();
             if (!ViaProxy.getConfig().getProxy().shouldRewriteHandshakePacket()
                     && primary.getClientHandshakeAddress() != null) {
                 handshakeHost = primary.getClientHandshakeAddress().getHost();
