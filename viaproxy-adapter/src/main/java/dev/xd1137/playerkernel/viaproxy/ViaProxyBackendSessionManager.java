@@ -12,6 +12,8 @@ import dev.xd1137.playerkernel.session.BackendSessionRegistry;
 import dev.xd1137.playerkernel.session.BackendSessionRuntime;
 import dev.xd1137.playerkernel.session.SessionLifecycleState;
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelFutureListener;
+import net.raphimc.netminecraft.constants.ConnectionState;
 import net.raphimc.netminecraft.constants.IntendedState;
 import net.raphimc.netminecraft.packet.Packet;
 import net.raphimc.netminecraft.packet.impl.configuration.C2SConfigCookieResponsePacket;
@@ -33,6 +35,7 @@ import net.raphimc.netminecraft.packet.impl.login.S2CLoginHelloPacket;
 import net.raphimc.netminecraft.packet.impl.play.C2SPlayKeepAlivePacket;
 import net.raphimc.netminecraft.packet.impl.play.S2CPlayKeepAlivePacket;
 import net.raphimc.viaproxy.ViaProxy;
+import net.raphimc.viaproxy.proxy.packethandler.PacketHandler;
 import net.raphimc.viaproxy.proxy.session.ProxyConnection;
 
 import java.net.InetSocketAddress;
@@ -47,6 +50,9 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Creates and owns independent ViaProxy backend sessions.
@@ -124,7 +130,7 @@ public final class ViaProxyBackendSessionManager {
         final BackendSessionRuntime<Packet> runtime = new BackendSessionRuntime<>(session, transport);
         final BackendSessionHandle<Packet> handle = runtime.handle();
         final CompletableFuture<Void> ready = new CompletableFuture<>();
-        final ViaProxyBackendSession publicSession = new ViaProxyBackendSession(handle, transport, ready);
+        final ViaProxyBackendSession publicSession = new ViaProxyBackendSession(handle, transport, this, ready);
         final ManagedSession managedSession = new ManagedSession(session, transport, runtime, publicSession, primary);
         if (this.managed.putIfAbsent(session.id(), managedSession) != null) {
             throw new IllegalStateException("generated duplicate backend session ID");
@@ -191,6 +197,102 @@ public final class ViaProxyBackendSessionManager {
                     });
         });
         return publicSession;
+    }
+
+    /**
+     * Adds an opt-in route from the primary client's serverbound PLAY packets to one
+     * secondary session. Packets continue to the primary backend as usual; a serialized
+     * copy is sent to the secondary connection to avoid sharing mutable Packet instances
+     * across Netty event loops.
+     */
+    public PacketRoutingSubscription routePrimaryPackets(
+            final UUID sessionId,
+            final Predicate<Packet> filter,
+            final Consumer<Throwable> errorHandler
+    ) {
+        Objects.requireNonNull(sessionId, "sessionId");
+        Objects.requireNonNull(filter, "filter");
+        Objects.requireNonNull(errorHandler, "errorHandler");
+        final ManagedSession target = this.managed.get(sessionId);
+        if (target == null || target.terminating.get()) {
+            throw new IllegalStateException("backend session is not active");
+        }
+        final Channel clientChannel = target.primary.getC2P();
+        if (clientChannel == null || !clientChannel.isOpen()) {
+            throw new IllegalStateException("primary client channel is not open");
+        }
+
+        final PacketHandler packetHandler = new PacketHandler(target.primary) {
+            @Override
+            public boolean handleC2P(final Packet packet, final List<ChannelFutureListener> listeners) {
+                if (target.terminating.get()
+                        || target.session.lifecycleState() != SessionLifecycleState.CONNECTED
+                        || target.session.protocolState() != ProtocolState.PLAY
+                        || target.primary.getC2pConnectionState() != ConnectionState.PLAY) {
+                    return true;
+                }
+                try {
+                    if (!filter.test(packet)) {
+                        return true;
+                    }
+                    final PacketEnvelope<Packet> encoded =
+                            target.transport.envelope(PacketDirection.SERVERBOUND, packet);
+                    final PacketEnvelope<Packet> isolated = new PacketEnvelope<>(
+                            target.session.id(),
+                            PacketDirection.SERVERBOUND,
+                            encoded.protocolState(),
+                            encoded.protocolVersion(),
+                            encoded.packetId(),
+                            encoded.packetType().orElse(null),
+                            null,
+                            encoded.payload()
+                    );
+                    target.runtime.send(isolated).whenComplete((ignored, error) -> {
+                        if (error != null) {
+                            reportRouteError(errorHandler, error);
+                        }
+                    });
+                } catch (final Throwable error) {
+                    reportRouteError(errorHandler, error);
+                }
+                return true;
+            }
+        };
+
+        final AtomicReference<PacketRoutingSubscription> self = new AtomicReference<>();
+        final PacketRoutingSubscription subscription = new PacketRoutingSubscription(() -> {
+            try {
+                clientChannel.eventLoop().execute(() -> target.primary.getPacketHandlers().remove(packetHandler));
+            } catch (final RuntimeException ignored) {
+                // The primary event loop may already be shutting down.
+            }
+            target.routes.remove(self.get());
+        });
+        self.set(subscription);
+        target.routes.add(subscription);
+        try {
+            clientChannel.eventLoop().execute(() -> {
+                if (!subscription.isClosed() && clientChannel.isOpen()
+                        && !target.terminating.get()) {
+                    target.primary.getPacketHandlers().add(packetHandler);
+                }
+            });
+        } catch (final RuntimeException error) {
+            subscription.close();
+            throw error;
+        }
+        return subscription;
+    }
+
+    private static void reportRouteError(
+            final Consumer<Throwable> errorHandler,
+            final Throwable error
+    ) {
+        try {
+            errorHandler.accept(error);
+        } catch (final Throwable reportingError) {
+            reportingError.printStackTrace();
+        }
     }
 
     public CompletionStage<Void> closeAll() {
@@ -275,6 +377,8 @@ public final class ViaProxyBackendSessionManager {
         if (managedSession.subscription != null) {
             managedSession.subscription.close();
         }
+        managedSession.routes.forEach(PacketRoutingSubscription::close);
+        managedSession.routes.clear();
         if (cause != null) {
             managedSession.session.markFailed(cause);
         }
@@ -306,6 +410,8 @@ public final class ViaProxyBackendSessionManager {
         @SuppressWarnings("unused")
         private final ProxyConnection primary;
         private final AtomicBoolean terminating = new AtomicBoolean();
+        private final java.util.concurrent.CopyOnWriteArrayList<PacketRoutingSubscription> routes =
+                new java.util.concurrent.CopyOnWriteArrayList<>();
         private final CompletableFuture<Void> closeFuture = new CompletableFuture<>();
         private PacketEventDispatcher.Subscription subscription;
 
