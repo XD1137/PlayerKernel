@@ -89,7 +89,7 @@ public final class BackendSession {
 
     /**
      * Advances the Minecraft protocol phase independently of transport lifecycle.
-     * Legal path: HANDSHAKING -> STATUS or LOGIN -> CONFIGURATION -> PLAY.
+     * Legal paths: HANDSHAKING -> STATUS or LOGIN -> PLAY (legacy protocols), or LOGIN -> CONFIGURATION -> PLAY.
      */
     public synchronized void advanceProtocolState(final ProtocolState next) {
         Objects.requireNonNull(next, "next");
@@ -99,7 +99,7 @@ public final class BackendSession {
 
         final boolean valid = switch (this.protocolState) {
             case HANDSHAKING -> next == ProtocolState.STATUS || next == ProtocolState.LOGIN;
-            case LOGIN -> next == ProtocolState.CONFIGURATION;
+            case LOGIN -> next == ProtocolState.CONFIGURATION || next == ProtocolState.PLAY;
             case CONFIGURATION -> next == ProtocolState.PLAY;
             case STATUS, PLAY -> false;
         };
