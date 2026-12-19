@@ -219,8 +219,9 @@ PLAY packet metadata (direction, protocol state/version, packet ID,
 mapped type, decoder class, and payload length) before publishing the envelope to
 subscribers. It does not dump raw payload bytes or alter packet forwarding. The
 protocol 777 rotation decoders additionally log entity ID, on-ground state, raw
-Angle bytes, and converted degrees. This trace can be noisy on busy backends and
-should normally remain disabled outside focused diagnostics. Route match/send
+Angle bytes, and converted degrees. This trace can be noisy on busy backends;
+set `debug.packet_trace=false` outside focused diagnostics when continuous packet
+metadata is not needed. Route match/send
 results are also logged when routing is active. Route counters are summarized
 every 30 seconds while a route is active and once more when it is removed or the
 session closes.
