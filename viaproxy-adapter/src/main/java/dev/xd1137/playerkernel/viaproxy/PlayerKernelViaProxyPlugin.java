@@ -1,20 +1,35 @@
 package dev.xd1137.playerkernel.viaproxy;
 
+import com.mojang.authlib.GameProfile;
 import dev.xd1137.playerkernel.packet.PacketDirection;
 import dev.xd1137.playerkernel.packet.PacketEnvelope;
-import dev.xd1137.playerkernel.packet.PacketEventDispatcher;
 import dev.xd1137.playerkernel.packet.ProtocolState;
 import dev.xd1137.playerkernel.session.BackendEndpoint;
 import dev.xd1137.playerkernel.session.BackendSession;
 import dev.xd1137.playerkernel.session.BackendSessionRuntime;
+import dev.xd1137.playerkernel.session.SessionLifecycleState;
 import io.netty.channel.Channel;
 import net.raphimc.netminecraft.constants.IntendedState;
 import net.raphimc.netminecraft.packet.Packet;
+import net.raphimc.netminecraft.packet.UnknownPacket;
+import net.raphimc.netminecraft.packet.impl.configuration.C2SConfigCookieResponsePacket;
+import net.raphimc.netminecraft.packet.impl.configuration.C2SConfigFinishConfigurationPacket;
+import net.raphimc.netminecraft.packet.impl.configuration.C2SConfigKeepAlivePacket;
+import net.raphimc.netminecraft.packet.impl.configuration.C2SConfigSelectKnownPacksPacket;
+import net.raphimc.netminecraft.packet.impl.configuration.S2CConfigCookieRequestPacket;
+import net.raphimc.netminecraft.packet.impl.configuration.S2CConfigDisconnectPacket;
+import net.raphimc.netminecraft.packet.impl.configuration.S2CConfigFinishConfigurationPacket;
+import net.raphimc.netminecraft.packet.impl.configuration.S2CConfigKeepAlivePacket;
+import net.raphimc.netminecraft.packet.impl.configuration.S2CConfigSelectKnownPacksPacket;
 import net.raphimc.netminecraft.packet.impl.handshaking.C2SHandshakingClientIntentionPacket;
-import net.raphimc.netminecraft.packet.impl.status.C2SStatusPingRequestPacket;
-import net.raphimc.netminecraft.packet.impl.status.C2SStatusRequestPacket;
-import net.raphimc.netminecraft.packet.impl.status.S2CStatusPongResponsePacket;
-import net.raphimc.netminecraft.packet.impl.status.S2CStatusResponsePacket;
+import net.raphimc.netminecraft.packet.impl.login.C2SLoginAcknowledgedPacket;
+import net.raphimc.netminecraft.packet.impl.login.C2SLoginHelloPacket;
+import net.raphimc.netminecraft.packet.impl.login.S2CLoginCompressionPacket;
+import net.raphimc.netminecraft.packet.impl.login.S2CLoginDisconnectPacket;
+import net.raphimc.netminecraft.packet.impl.login.S2CLoginGameProfilePacket;
+import net.raphimc.netminecraft.packet.impl.login.S2CLoginHelloPacket;
+import net.raphimc.netminecraft.packet.impl.play.C2SPlayKeepAlivePacket;
+import net.raphimc.netminecraft.packet.impl.play.S2CPlayKeepAlivePacket;
 import net.raphimc.viaproxy.ViaProxy;
 import net.raphimc.viaproxy.plugins.ViaProxyPlugin;
 import net.raphimc.viaproxy.plugins.events.ClientLoggedInEvent;
@@ -22,109 +37,104 @@ import net.raphimc.viaproxy.proxy.session.ProxyConnection;
 
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
- * Small integration harness: after a client login, open a second independent
- * backend connection and complete a STATUS request/ping without touching the
- * primary connection's channel attribute or packet registry.
+ * Integration harness for a persistent, independent offline-mode backend session.
+ * The session is owned by PlayerKernel's runtime and never forwards through the
+ * primary client connection.
  */
 public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
-    private final Map<UUID, BackendSessionRuntime<Packet>> activeSessions = new ConcurrentHashMap<>();
+    private final Map<UUID, ActiveSession> activeSessions = new ConcurrentHashMap<>();
 
     @Override
     public void onEnable() {
         System.out.println("[PlayerKernel] ViaProxy adapter loaded; waiting for client login.");
         ViaProxy.EVENT_MANAGER.register(
-                (Consumer<ClientLoggedInEvent>) event -> this.startStatusProbe(event.getProxyConnection()),
+                (Consumer<ClientLoggedInEvent>) event -> this.startOfflineLoginSession(event.getProxyConnection()),
                 ClientLoggedInEvent.class
         );
     }
 
     @Override
     public void onDisable() {
-        this.activeSessions.values().forEach(BackendSessionRuntime::closeAsync);
+        this.activeSessions.values().forEach(handle -> this.closeSession(handle, null));
         this.activeSessions.clear();
     }
 
-    private void startStatusProbe(final ProxyConnection primary) {
+    private void startOfflineLoginSession(final ProxyConnection primary) {
         final Channel primaryBackend = primary.getChannel();
         final Channel clientChannel = primary.getC2P();
         final SocketAddress remote = primaryBackend == null ? null : primaryBackend.remoteAddress();
         if (!(remote instanceof InetSocketAddress address)
                 || clientChannel == null
                 || primary.getClientVersion() == null
-                || primary.getServerVersion() == null) {
-            System.out.println("[PlayerKernel] Secondary probe skipped: primary connection metadata unavailable.");
+                || primary.getServerVersion() == null
+                || !clientChannel.isActive()) {
+            System.out.println("[PlayerKernel] Secondary LOGIN skipped: primary connection metadata unavailable.");
             return;
         }
 
+        final String playerName = "PKProbe"
+                + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        final UUID offlineUuid = UUID.nameUUIDFromBytes(
+                ("OfflinePlayer:" + playerName).getBytes(StandardCharsets.UTF_8)
+        );
+        final C2SLoginHelloPacket loginHello = new C2SLoginHelloPacket(playerName);
+        loginHello.uuid = offlineUuid;
+        final GameProfile loginProfile = new GameProfile(offlineUuid, playerName);
+
         final BackendEndpoint endpoint = new BackendEndpoint(address.getHostString(), address.getPort());
         final BackendSession session = new BackendSession(endpoint);
-        final ViaProxyBackendTransport transport = new ViaProxyBackendTransport(primary, session.id());
-        final BackendSessionRuntime<Packet> runtime = new BackendSessionRuntime<>(session, transport);
-        this.activeSessions.put(session.id(), runtime);
-
-        final AtomicBoolean pingSent = new AtomicBoolean();
-        final AtomicLong pingStartedAt = new AtomicLong();
-        final AtomicBoolean finished = new AtomicBoolean();
-        final AtomicReference<PacketEventDispatcherSubscription> subscriptionRef = new AtomicReference<>();
-        final PacketEventDispatcherSubscription subscription = new PacketEventDispatcherSubscription(
-                runtime.packetEvents().subscribe(envelope -> {
-                    final Packet packet = envelope.decodedPacket().orElse(null);
-                    if (packet instanceof S2CStatusResponsePacket response) {
-                        System.out.println("[PlayerKernel] SECOND STATUS RESPONSE: " + response.statusJson);
-                        if (pingSent.compareAndSet(false, true)) {
-                            final long now = System.currentTimeMillis();
-                            pingStartedAt.set(now);
-                            final PacketEnvelope<Packet> ping = transport.envelope(
-                                    PacketDirection.SERVERBOUND,
-                                    new C2SStatusPingRequestPacket(now)
-                            );
-                            runtime.send(ping).whenComplete((ignored, error) -> {
-                                if (error != null) {
-                                    this.finishProbe(session.id(), runtime, subscriptionRef.get(), finished, error);
-                                }
-                            });
-                        }
-                    } else if (packet instanceof S2CStatusPongResponsePacket pong) {
-                        final long elapsed = Math.max(0L, System.currentTimeMillis() - pingStartedAt.get());
-                        System.out.println("[PlayerKernel] SECOND STATUS PONG: payload="
-                                + pong.startTime + ", elapsed=" + elapsed + "ms");
-                        this.finishProbe(session.id(), runtime, subscriptionRef.get(), finished, null);
-                    }
-                })
+        final ViaProxyBackendTransport transport = new ViaProxyBackendTransport(
+                primary, session.id(), loginProfile, loginHello
         );
-        subscriptionRef.set(subscription);
+        final BackendSessionRuntime<Packet> runtime = new BackendSessionRuntime<>(session, transport);
+        final ActiveSession handle = new ActiveSession(session, transport, runtime, primary);
+        this.activeSessions.put(session.id(), handle);
+
+        handle.subscription = runtime.packetEvents().subscribe(envelope -> this.handleInbound(handle, envelope));
 
         runtime.connect().whenComplete((ignored, connectError) -> {
             if (connectError != null) {
-                this.finishProbe(session.id(), runtime, subscription, finished, connectError);
+                this.closeSession(handle, connectError);
                 return;
             }
 
-            final ProxyConnection secondary = transport.secondaryConnection();
-            final Channel secondaryChannel = secondary == null ? null : secondary.getChannel();
+            final Channel secondaryChannel = transport.secondaryChannel();
             if (secondaryChannel == null || !secondaryChannel.isActive()) {
-                this.finishProbe(session.id(), runtime, subscription, finished,
-                        new IllegalStateException("secondary channel became inactive after connect"));
+                this.closeSession(handle,
+                        new IllegalStateException("secondary backend channel became inactive after connect"));
                 return;
             }
+
+            secondaryChannel.closeFuture().addListener(future -> {
+                final SessionLifecycleState state = session.lifecycleState();
+                if (state == SessionLifecycleState.CONNECTED) {
+                    this.closeSession(handle,
+                            new IllegalStateException("secondary backend closed unexpectedly"));
+                } else {
+                    this.closeSession(handle, null);
+                }
+            });
 
             secondaryChannel.eventLoop().schedule(() -> {
-                if (session.lifecycleState() == dev.xd1137.playerkernel.session.SessionLifecycleState.CONNECTED) {
-                    this.finishProbe(session.id(), runtime, subscription, finished,
-                            new java.util.concurrent.TimeoutException("secondary STATUS probe timed out"));
+                if (session.lifecycleState() == SessionLifecycleState.CONNECTED
+                        && session.protocolState() != ProtocolState.PLAY) {
+                    this.closeSession(handle,
+                            new java.util.concurrent.TimeoutException(
+                                    "secondary LOGIN/CONFIGURATION did not reach PLAY within 30 seconds"
+                            ));
                 }
-            }, 15, TimeUnit.SECONDS);
+            }, 30, TimeUnit.SECONDS);
 
             String handshakeHost = address.getHostString();
             int handshakePort = address.getPort();
@@ -139,57 +149,192 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
                             primary.getClientVersion().getOriginalVersion(),
                             handshakeHost,
                             handshakePort,
-                            IntendedState.STATUS
+                            IntendedState.LOGIN
                     );
 
             runtime.send(transport.envelope(PacketDirection.SERVERBOUND, handshake))
-                    .thenCompose(nothing -> {
-                        session.advanceProtocolState(ProtocolState.STATUS);
-                        return runtime.send(transport.envelope(
-                                PacketDirection.SERVERBOUND, new C2SStatusRequestPacket()
-                        ));
-                    })
-                    .whenComplete((nothing, error) -> {
-                        if (error != null) {
-                            this.finishProbe(session.id(), runtime, subscription, finished, error);
+                    .thenRun(() -> session.advanceProtocolState(ProtocolState.LOGIN))
+                    .thenCompose(ignoredSend -> runtime.send(
+                            transport.envelope(PacketDirection.SERVERBOUND, loginHello)
+                    ))
+                    .whenComplete((nothing, sendError) -> {
+                        if (sendError != null) {
+                            this.closeSession(handle, sendError);
                         } else {
-                            System.out.println("[PlayerKernel] Independent STATUS request sent; primarySessionUnchanged="
+                            System.out.println("[PlayerKernel] Independent LOGIN identity sent: name="
+                                    + playerName + ", uuid=" + offlineUuid
+                                    + ", primarySessionUnchanged="
                                     + (ProxyConnection.fromChannel(clientChannel) == primary));
                         }
                     });
         });
     }
 
-    private void finishProbe(
-            final UUID sessionId,
-            final BackendSessionRuntime<Packet> runtime,
-            final PacketEventDispatcherSubscription subscription,
-            final AtomicBoolean finished,
-            final Throwable error
+    private void handleInbound(
+            final ActiveSession handle,
+            final PacketEnvelope<Packet> envelope
     ) {
-        if (!finished.compareAndSet(false, true)) {
+        final Packet packet = envelope.decodedPacket().orElse(null);
+        if (packet == null) {
             return;
         }
-        if (error != null) {
-            System.out.println("[PlayerKernel] Secondary STATUS probe failed: " + error);
+
+        if (packet instanceof S2CLoginCompressionPacket compression) {
+            final Channel channel = handle.transport.secondaryChannel();
+            if (channel != null) {
+                channel.attr(net.raphimc.netminecraft.constants.MCPipeline.COMPRESSION_THRESHOLD_ATTRIBUTE_KEY)
+                        .set(compression.compressionThreshold);
+                System.out.println("[PlayerKernel] SECOND LOGIN compression threshold="
+                        + compression.compressionThreshold);
+            }
+            return;
         }
-        subscription.close();
-        runtime.closeAsync().whenComplete((ignored, closeError) -> {
-            this.activeSessions.remove(sessionId, runtime);
-            if (closeError != null) {
-                System.out.println("[PlayerKernel] Secondary STATUS probe close failed: " + closeError);
-            } else if (error == null) {
-                System.out.println("[PlayerKernel] Independent STATUS round-trip completed; session closed.");
+
+        if (packet instanceof S2CLoginHelloPacket encryptionRequest) {
+            System.out.println("[PlayerKernel] SECOND LOGIN requires online authentication; "
+                    + "offline-mode session cannot answer encryption request (serverId="
+                    + encryptionRequest.serverId + ").");
+            this.closeSession(handle, null);
+            return;
+        }
+
+        if (packet instanceof S2CLoginDisconnectPacket disconnect) {
+            System.out.println("[PlayerKernel] SECOND LOGIN rejected: " + disconnect.reason);
+            this.closeSession(handle, null);
+            return;
+        }
+
+        if (packet instanceof S2CLoginGameProfilePacket success) {
+            System.out.println("[PlayerKernel] SECOND LOGIN SUCCESS: server accepted "
+                    + success.name + " uuid=" + success.uuid);
+            this.send(handle, new C2SLoginAcknowledgedPacket(), () -> {
+                handle.session.advanceProtocolState(ProtocolState.CONFIGURATION);
+                System.out.println("[PlayerKernel] SECOND LOGIN ACK sent; entering CONFIGURATION.");
+            });
+            return;
+        }
+
+        if (packet instanceof S2CConfigSelectKnownPacksPacket knownPacks) {
+            System.out.println("[PlayerKernel] SECOND CONFIG known packs received; responding with empty selection.");
+            this.send(handle, new C2SConfigSelectKnownPacksPacket(List.of()), null);
+            return;
+        }
+
+        if (packet instanceof S2CConfigCookieRequestPacket cookieRequest) {
+            this.send(handle, new C2SConfigCookieResponsePacket(cookieRequest.key, null), null);
+            return;
+        }
+
+        if (packet instanceof S2CConfigKeepAlivePacket keepAlive) {
+            this.send(handle, new C2SConfigKeepAlivePacket(keepAlive.id), null);
+            return;
+        }
+
+        if (packet instanceof S2CConfigDisconnectPacket disconnect) {
+            System.out.println("[PlayerKernel] SECOND CONFIGURATION rejected: " + disconnect.reason);
+            this.closeSession(handle, null);
+            return;
+        }
+
+        if (packet instanceof S2CConfigFinishConfigurationPacket) {
+            this.send(handle, new C2SConfigFinishConfigurationPacket(), () -> {
+                handle.session.advanceProtocolState(ProtocolState.PLAY);
+                System.out.println("[PlayerKernel] SECOND CONFIGURATION finished; registry and session are now PLAY.");
+            });
+            return;
+        }
+
+        if (packet instanceof S2CPlayKeepAlivePacket keepAlive) {
+            this.send(handle, new C2SPlayKeepAlivePacket(keepAlive.id), null);
+        }
+
+        if (packet instanceof S2CLoginPlayPacket login) {
+            System.out.println("[PlayerKernel] SECOND PLAY LOGIN decoded: entityId=" + login.entityId()
+                    + ", hardcore=" + login.hardcore()
+                    + ", dimensions=" + login.dimensionNames()
+                    + ", dimension=" + login.dimensionName()
+                    + ", gameMode=" + login.gameMode()
+                    + ", unreadBytes=" + login.unreadBytes());
+        }
+
+        final int index = handle.playAndOtherPacketCount.incrementAndGet();
+        if (index <= 20) {
+            final String type = envelope.packetType().orElse(packet.getClass().getSimpleName());
+            System.out.println("[PlayerKernel] SECOND SESSION PACKET #" + index
+                    + ": state=" + envelope.protocolState()
+                    + ", type=" + type
+                    + ", packetId=0x" + Integer.toHexString(envelope.packetId())
+                    + ", decoded=" + !(packet instanceof UnknownPacket));
+        }
+    }
+
+    private void send(
+            final ActiveSession handle,
+            final Packet packet,
+            final Runnable afterSend
+    ) {
+        final PacketEnvelope<Packet> envelope;
+        try {
+            envelope = handle.transport.envelope(PacketDirection.SERVERBOUND, packet);
+        } catch (final Throwable error) {
+            this.closeSession(handle, error);
+            return;
+        }
+
+        handle.runtime.send(envelope).whenComplete((ignored, error) -> {
+            if (error != null) {
+                this.closeSession(handle, error);
+            } else if (afterSend != null
+                    && handle.session.lifecycleState() == SessionLifecycleState.CONNECTED) {
+                try {
+                    afterSend.run();
+                } catch (final Throwable stateError) {
+                    this.closeSession(handle, stateError);
+                }
             }
         });
     }
 
-    private record PacketEventDispatcherSubscription(
-            dev.xd1137.playerkernel.packet.PacketEventDispatcher.Subscription delegate
-    ) implements AutoCloseable {
-        @Override
-        public void close() {
-            this.delegate.close();
+    private void closeSession(final ActiveSession handle, final Throwable cause) {
+        if (!handle.terminating.compareAndSet(false, true)) {
+            return;
+        }
+        if (cause != null) {
+            System.out.println("[PlayerKernel] Secondary session ending: " + cause);
+        }
+        if (handle.subscription != null) {
+            handle.subscription.close();
+        }
+        handle.runtime.closeAsync().whenComplete((ignored, closeError) -> {
+            this.activeSessions.remove(handle.session.id(), handle);
+            if (closeError != null) {
+                System.out.println("[PlayerKernel] Secondary session cleanup failed: " + closeError);
+            } else {
+                System.out.println("[PlayerKernel] Secondary session closed; primary connection remains independent.");
+            }
+        });
+    }
+
+    private static final class ActiveSession {
+        private final BackendSession session;
+        private final ViaProxyBackendTransport transport;
+        private final BackendSessionRuntime<Packet> runtime;
+        @SuppressWarnings("unused")
+        private final ProxyConnection primary;
+        private final AtomicBoolean terminating = new AtomicBoolean();
+        private final AtomicInteger playAndOtherPacketCount = new AtomicInteger();
+        private dev.xd1137.playerkernel.packet.PacketEventDispatcher.Subscription subscription;
+
+        private ActiveSession(
+                final BackendSession session,
+                final ViaProxyBackendTransport transport,
+                final BackendSessionRuntime<Packet> runtime,
+                final ProxyConnection primary
+        ) {
+            this.session = session;
+            this.transport = transport;
+            this.runtime = runtime;
+            this.primary = primary;
         }
     }
 }
