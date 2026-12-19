@@ -16,7 +16,7 @@ import java.util.concurrent.CompletionStage;
  * The runtime owns the returned backend connection. It never owns or forwards to a
  * primary client connection. All transport callbacks are surfaced as session events.
  */
-public final class BackendSessionRuntime<P> implements AutoCloseable {
+public final class BackendSessionRuntime<P> {
     private final BackendSession session;
     private final BackendTransport<P> transport;
     private final PacketEventDispatcher<P> packetEvents = new PacketEventDispatcher<>();
@@ -181,11 +181,6 @@ public final class BackendSessionRuntime<P> implements AutoCloseable {
             }
         });
         return result;
-    }
-
-    @Override
-    public void close() {
-        this.closeAsync();
     }
 
     private void receive(final PacketEnvelope<P> packet) {
