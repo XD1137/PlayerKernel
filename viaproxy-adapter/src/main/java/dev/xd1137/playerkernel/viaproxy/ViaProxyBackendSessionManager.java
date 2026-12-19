@@ -76,8 +76,8 @@ public final class ViaProxyBackendSessionManager {
     /**
      * Creates an independent offline-mode session against the backend of the supplied
      * primary ViaProxy connection. The returned object is available immediately so
-     * callers can subscribe before LOGIN packets arrive; observe {@link ViaProxyBackendSession#ready()}
-     * for completion of TCP connect and the initial LOGIN hello.
+     * callers can subscribe and install routes before starting I/O with connect(); observe
+     * {@link ViaProxyBackendSession#ready()} for completion of TCP connect and initial LOGIN hello.
      */
     public ViaProxyBackendSession createOfflineSession(
             final ProxyConnection primary,
