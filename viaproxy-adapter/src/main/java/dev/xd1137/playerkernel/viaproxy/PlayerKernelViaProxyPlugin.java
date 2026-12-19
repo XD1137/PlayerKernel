@@ -2,10 +2,11 @@ package dev.xd1137.playerkernel.viaproxy;
 
 import dev.xd1137.playerkernel.packet.PacketDirection;
 import dev.xd1137.playerkernel.packet.PacketEnvelope;
+import dev.xd1137.playerkernel.packet.PacketEventDispatcher;
+import dev.xd1137.playerkernel.packet.ProtocolState;
 import dev.xd1137.playerkernel.session.BackendEndpoint;
 import dev.xd1137.playerkernel.session.BackendSession;
 import dev.xd1137.playerkernel.session.BackendSessionRuntime;
-import dev.xd1137.playerkernel.transport.PacketReceiver;
 import io.netty.channel.Channel;
 import net.raphimc.netminecraft.constants.IntendedState;
 import net.raphimc.netminecraft.packet.Packet;
@@ -113,13 +114,13 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
             final ProxyConnection secondary = transport.secondaryConnection();
             final Channel secondaryChannel = secondary == null ? null : secondary.getChannel();
             if (secondaryChannel == null || !secondaryChannel.isActive()) {
-                this.finishProbe(session.id(), runtime, subscription,
+                this.finishProbe(session.id(), runtime, subscription, finished,
                         new IllegalStateException("secondary channel became inactive after connect"));
                 return;
             }
 
             secondaryChannel.eventLoop().schedule(() -> {
-                if (session.lifecycleState().name().equals("CONNECTED")) {
+                if (session.lifecycleState() == dev.xd1137.playerkernel.session.SessionLifecycleState.CONNECTED) {
                     this.finishProbe(session.id(), runtime, subscription, finished,
                             new java.util.concurrent.TimeoutException("secondary STATUS probe timed out"));
                 }
@@ -143,7 +144,7 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
 
             runtime.send(transport.envelope(PacketDirection.SERVERBOUND, handshake))
                     .thenCompose(nothing -> {
-                        session.advanceProtocolState(dev.xd1137.playerkernel.packet.ProtocolState.STATUS);
+                        session.advanceProtocolState(ProtocolState.STATUS);
                         return runtime.send(transport.envelope(
                                 PacketDirection.SERVERBOUND, new C2SStatusRequestPacket()
                         ));
