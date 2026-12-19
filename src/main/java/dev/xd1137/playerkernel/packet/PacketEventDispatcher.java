@@ -11,24 +11,26 @@ import java.util.function.Consumer;
  * the owning channel's event loop when listener ordering must follow packet I/O.
  */
 public final class PacketEventDispatcher<P> {
-    private final CopyOnWriteArrayList<Consumer<PacketEnvelope<P>>> listeners =
-            new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<Registration<P>> listeners = new CopyOnWriteArrayList<>();
 
     public Subscription subscribe(final Consumer<PacketEnvelope<P>> listener) {
-        Objects.requireNonNull(listener, "listener");
-        this.listeners.add(listener);
-        return new Subscription(() -> this.listeners.remove(listener));
+        final Registration<P> registration = new Registration<>(Objects.requireNonNull(listener, "listener"));
+        this.listeners.add(registration);
+        return new Subscription(() -> this.listeners.remove(registration));
     }
 
     public void publish(final PacketEnvelope<P> packet) {
         Objects.requireNonNull(packet, "packet");
-        for (Consumer<PacketEnvelope<P>> listener : this.listeners) {
-            listener.accept(packet);
+        for (Registration<P> registration : this.listeners) {
+            registration.listener().accept(packet);
         }
     }
 
     public int listenerCount() {
         return this.listeners.size();
+    }
+
+    private record Registration<P>(Consumer<PacketEnvelope<P>> listener) {
     }
 
     public static final class Subscription implements AutoCloseable {
