@@ -31,6 +31,7 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
         PlayerKernelLog.plugin(
                 "ENABLED",
                 "backend-session-api=ready packet-trace=" + PlayerKernelLog.packetTraceEnabled()
+                        + " config=plugins/NekoGate/config.properties"
         );
         ViaProxy.EVENT_MANAGER.register(
                 (Consumer<ClientLoggedInEvent>) event -> this.startDefaultProbe(event.getProxyConnection()),

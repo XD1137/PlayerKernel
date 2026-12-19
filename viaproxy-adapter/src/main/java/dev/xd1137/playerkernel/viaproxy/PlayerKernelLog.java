@@ -4,9 +4,15 @@ import dev.xd1137.playerkernel.packet.PacketEnvelope;
 import dev.xd1137.playerkernel.packet.ProtocolState;
 import net.raphimc.netminecraft.packet.Packet;
 
+import java.io.IOException;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.Properties;
 import java.util.UUID;
 
 /**
@@ -17,14 +23,29 @@ import java.util.UUID;
  */
 final class PlayerKernelLog {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss.SSS");
-    private static final boolean TRACE_PACKETS =
-            Boolean.getBoolean("playerkernel.log.packetTrace");
+    private static final Path PACKET_TRACE_CONFIG =
+            Path.of("plugins", "NekoGate", "config.properties");
+    private static final boolean TRACE_PACKETS = readPacketTraceSetting(PACKET_TRACE_CONFIG);
 
     private PlayerKernelLog() {
     }
 
     static boolean packetTraceEnabled() {
         return TRACE_PACKETS;
+    }
+
+    static boolean readPacketTraceSetting(final Path configFile) {
+        if (!Files.isRegularFile(configFile)) {
+            return false;
+        }
+
+        final Properties config = new Properties();
+        try (Reader reader = Files.newBufferedReader(configFile, StandardCharsets.UTF_8)) {
+            config.load(reader);
+            return Boolean.parseBoolean(config.getProperty("debug.packet_trace", "false").trim());
+        } catch (IOException | IllegalArgumentException error) {
+            return false;
+        }
     }
 
     static void session(
