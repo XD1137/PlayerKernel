@@ -178,7 +178,7 @@ public final class ViaProxyBackendSessionManager {
 
     public CompletionStage<Void> closeAll() {
         final CompletableFuture<?>[] closes = this.managed.values().stream()
-                .map(this::close)
+                .map(session -> this.close(session, null))
                 .map(CompletionStage::toCompletableFuture)
                 .toArray(CompletableFuture[]::new);
         return CompletableFuture.allOf(closes);
