@@ -189,12 +189,29 @@ The secondary NetMinecraft registry also receives an isolated protocol 777
 registry maps that packet ID but does not provide its decoder. The decoder is installed
 only on the secondary channel and retains the full packet fields for envelope creation.
 
-The independent STATUS round-trip was compiled and exercised against the local
-ViaProxy runtime. The new LOGIN-to-PLAY adapter migration is committed but still
-requires compilation against that same local ViaProxy jar and a real backend login
-before it can be considered verified. Offline-mode is the supported initial path;
-servers requiring online encryption authentication are detected and the secondary
-session is closed without attempting to impersonate the primary player's credentials.
+The independent STATUS round-trip and LOGIN/CONFIGURATION/PLAY adapter
+have been exercised against the local ViaProxy runtime. The adapter CI also compiles
+against the pinned ViaProxy 3.5.1 runtime. Real-world PLAY packet routing still needs
+an end-to-end run with a primary client and a second backend. Offline-mode is the
+supported initial path; servers requiring online encryption authentication are
+detected and the secondary session is closed without attempting to impersonate the
+primary player's credentials.
+
+### Adapter diagnostics
+
+All PlayerKernel adapter diagnostics use aligned columns and a stable prefix:
+
+```text
+16:48:20.490 [PlayerKernel] SESSION  session=<uuid> player=PKProbe... event=LOGIN_SUCCESS      protocol=LOGIN -> CONFIGURATION
+16:48:21.635 [PlayerKernel] SESSION  session=<uuid> player=PKProbe... event=CONFIG_FINISHED   protocol=CONFIGURATION -> PLAY
+16:48:51.000 [PlayerKernel] ROUTE    session=<uuid> player=PKProbe... event=STATS             matched=12 sent=12 failed=0 pending=0
+```
+
+Lifecycle and protocol transitions are logged by default. Packet-by-packet details
+are disabled by default; enable them with the JVM property
+`-Dplayerkernel.log.packetTrace=true`. When enabled, the adapter logs inbound packet
+types and route match/send results. Route counters are summarized every 30 seconds
+while a route is active and once more when it is removed or the session closes.
 
 The ViaProxy adapter is intentionally compiled against a user-supplied runtime jar
 rather than a guessed Maven coordinate or a separately versioned set of ViaProxy
