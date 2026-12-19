@@ -1,5 +1,7 @@
 package dev.xd1137.playerkernel.transport;
 
+import dev.xd1137.playerkernel.packet.PacketEnvelope;
+
 /** Receives packets and terminal transport events from one backend connection. */
 @FunctionalInterface
 public interface PacketReceiver<P> {
