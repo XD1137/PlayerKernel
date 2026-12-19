@@ -1,5 +1,9 @@
 package dev.xd1137.playerkernel.viaproxy;
 
+import dev.xd1137.playerkernel.packet.PacketEnvelope;
+import dev.xd1137.playerkernel.packet.ProtocolState;
+import net.raphimc.netminecraft.packet.Packet;
+
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
@@ -52,6 +56,44 @@ final class PlayerKernelLog {
 
     static void plugin(final String event, final String detail) {
         write("PLUGIN", null, "-", event, detail);
+    }
+
+    /**
+     * Logs inbound PLAY packets only when the opt-in packet trace is enabled.
+     * Payload bytes are never dumped; the two protocol-777 rotation decoders
+     * expose their semantic fields for focused integration diagnostics.
+     */
+    static void inboundPacket(final PacketEnvelope<Packet> envelope) {
+        if (!TRACE_PACKETS || envelope.protocolState() != ProtocolState.PLAY) {
+            return;
+        }
+
+        final Packet packet = envelope.decodedPacket().orElse(null);
+        final String packetType = envelope.packetType().orElse("UNKNOWN");
+        final StringBuilder detail = new StringBuilder()
+                .append("direction=").append(envelope.direction())
+                .append(" state=").append(envelope.protocolState())
+                .append(" protocol=").append(envelope.protocolVersion())
+                .append(" packetId=0x").append(String.format(Locale.ROOT, "%02X", envelope.packetId()))
+                .append(" type=").append(packetType)
+                .append(" decoded=").append(packet == null ? "false" : packet.getClass().getSimpleName())
+                .append(" payloadBytes=").append(envelope.payload().length);
+
+        if (packet instanceof S2CPlayMoveEntityRotPacket rotation) {
+            detail.append(" entityId=").append(rotation.entityId())
+                    .append(" onGround=").append(rotation.onGround())
+                    .append(" yawRaw=").append(Byte.toUnsignedInt(rotation.yaw()))
+                    .append(" pitchRaw=").append(Byte.toUnsignedInt(rotation.pitch()))
+                    .append(" yawDegrees=").append(String.format(Locale.ROOT, "%.3f", rotation.yawDegrees()))
+                    .append(" pitchDegrees=").append(String.format(Locale.ROOT, "%.3f", rotation.pitchDegrees()));
+        } else if (packet instanceof S2CPlayRotateHeadPacket headRotation) {
+            detail.append(" entityId=").append(headRotation.entityId())
+                    .append(" headYawRaw=").append(Byte.toUnsignedInt(headRotation.headYaw()))
+                    .append(" headYawDegrees=")
+                    .append(String.format(Locale.ROOT, "%.3f", headRotation.headYawDegrees()));
+        }
+
+        write("PACKET", envelope.sessionId(), "-", "INBOUND", detail.toString());
     }
 
     private static void write(
