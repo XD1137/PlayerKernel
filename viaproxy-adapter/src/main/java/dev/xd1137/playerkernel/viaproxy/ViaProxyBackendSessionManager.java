@@ -131,17 +131,46 @@ public final class ViaProxyBackendSessionManager {
         final BackendSessionHandle<Packet> handle = runtime.handle();
         final CompletableFuture<Void> ready = new CompletableFuture<>();
         final ViaProxyBackendSession publicSession = new ViaProxyBackendSession(handle, transport, this, ready);
-        final ManagedSession managedSession = new ManagedSession(session, transport, runtime, publicSession, primary);
+        final ManagedSession managedSession = new ManagedSession(session, transport, runtime, publicSession, primary, loginHello);
         if (this.managed.putIfAbsent(session.id(), managedSession) != null) {
             throw new IllegalStateException("generated duplicate backend session ID");
         }
         this.registry.register(handle);
         managedSession.subscription = handle.subscribe(envelope -> this.handleInbound(managedSession, envelope));
 
+        return publicSession;
+    }
+
+    /** Starts the secondary connection once and sends its LOGIN handshake/hello. */
+    public CompletionStage<Void> connect(final UUID sessionId) {
+        Objects.requireNonNull(sessionId, "sessionId");
+        final ManagedSession managedSession = this.managed.get(sessionId);
+        if (managedSession == null || managedSession.terminating.get()) {
+            return CompletableFuture.failedFuture(new IllegalStateException("backend session is not active"));
+        }
+        if (managedSession.connecting.compareAndSet(false, true)) {
+            this.startConnect(managedSession);
+        }
+        return managedSession.ready;
+    }
+
+    private void startConnect(final ManagedSession managedSession) {
+        final BackendSession session = managedSession.session;
+        final ViaProxyBackendTransport transport = managedSession.transport;
+        final BackendSessionRuntime<Packet> runtime = managedSession.runtime;
+        final ProxyConnection primary = managedSession.primary;
+        final BackendEndpoint endpoint = session.endpoint();
+        final C2SLoginHelloPacket loginHello = managedSession.loginHello;
         runtime.connect().whenComplete((ignored, connectError) -> {
             if (connectError != null) {
                 ready.completeExceptionally(connectError);
                 this.close(managedSession, connectError);
+                return;
+            }
+
+            if (managedSession.terminating.get()) {
+                managedSession.ready.completeExceptionally(new java.util.concurrent.CancellationException("session closed while connecting"));
+                this.close(managedSession, null);
                 return;
             }
 
@@ -196,9 +225,8 @@ public final class ViaProxyBackendSessionManager {
                         }
                     });
         });
-        return publicSession;
-    }
 
+    }
     /**
      * Adds an opt-in route from the primary client's serverbound PLAY packets to one
      * secondary session. Packets continue to the primary backend as usual; a serialized
@@ -385,6 +413,9 @@ public final class ViaProxyBackendSessionManager {
         managedSession.routes.clear();
         if (cause != null) {
             managedSession.session.markFailed(cause);
+        } else if (!managedSession.connecting.get()) {
+            managedSession.ready.completeExceptionally(
+                    new java.util.concurrent.CancellationException("session closed before connect"));
         }
         final CompletionStage<Void> closing = managedSession.runtime.closeAsync();
         closing.whenComplete((ignored, error) -> {
@@ -414,6 +445,9 @@ public final class ViaProxyBackendSessionManager {
         @SuppressWarnings("unused")
         private final ProxyConnection primary;
         private final AtomicBoolean terminating = new AtomicBoolean();
+        private final AtomicBoolean connecting = new AtomicBoolean();
+        private final CompletableFuture<Void> ready = new CompletableFuture<>();
+        private final C2SLoginHelloPacket loginHello;
         private final java.util.concurrent.CopyOnWriteArrayList<PacketRoutingSubscription> routes =
                 new java.util.concurrent.CopyOnWriteArrayList<>();
         private final CompletableFuture<Void> closeFuture = new CompletableFuture<>();
@@ -424,13 +458,15 @@ public final class ViaProxyBackendSessionManager {
                 final ViaProxyBackendTransport transport,
                 final BackendSessionRuntime<Packet> runtime,
                 final ViaProxyBackendSession publicSession,
-                final ProxyConnection primary
+                final ProxyConnection primary,
+                final C2SLoginHelloPacket loginHello
         ) {
             this.session = session;
             this.transport = transport;
             this.runtime = runtime;
             this.publicSession = publicSession;
             this.primary = primary;
+            this.loginHello = loginHello;
         }
     }
 }
