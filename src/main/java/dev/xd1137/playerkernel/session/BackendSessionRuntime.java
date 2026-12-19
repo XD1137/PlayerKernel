@@ -80,6 +80,7 @@ public final class BackendSessionRuntime<P> implements AutoCloseable {
                 if (!closeImmediately) {
                     this.connection = connected;
                     this.session.markConnected();
+                }
             }
 
             if (closeImmediately) {
