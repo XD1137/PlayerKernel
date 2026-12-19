@@ -15,6 +15,7 @@ import io.netty.channel.Channel;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPromise;
+import io.netty.util.concurrent.ScheduledFuture;
 import net.raphimc.netminecraft.constants.ConnectionState;
 import net.raphimc.netminecraft.constants.MCPipeline;
 import net.raphimc.netminecraft.constants.IntendedState;
@@ -36,7 +37,6 @@ import net.raphimc.netminecraft.packet.impl.login.S2CLoginDisconnectPacket;
 import net.raphimc.netminecraft.packet.impl.login.S2CLoginGameProfilePacket;
 import net.raphimc.netminecraft.packet.impl.login.S2CLoginHelloPacket;
 import net.raphimc.netminecraft.packet.impl.play.C2SPlayKeepAlivePacket;
-import net.raphimc.netminecraft.packet.impl.play.C2SPlayKeepAlivePacket;
 import net.raphimc.netminecraft.packet.impl.play.S2CPlayKeepAlivePacket;
 import net.raphimc.viaproxy.ViaProxy;
 import net.raphimc.viaproxy.proxy.session.ProxyConnection;
@@ -54,6 +54,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -134,12 +135,20 @@ public final class ViaProxyBackendSessionManager {
         final BackendSessionHandle<Packet> handle = runtime.handle();
         final CompletableFuture<Void> ready = new CompletableFuture<>();
         final ViaProxyBackendSession publicSession = new ViaProxyBackendSession(handle, transport, this, ready);
-        final ManagedSession managedSession = new ManagedSession(session, transport, runtime, publicSession, primary, loginHello, ready);
+        final ManagedSession managedSession = new ManagedSession(
+                session, transport, runtime, publicSession, primary, loginHello, playerName, ready
+        );
         if (this.managed.putIfAbsent(session.id(), managedSession) != null) {
             throw new IllegalStateException("generated duplicate backend session ID");
         }
         this.registry.register(handle);
         managedSession.subscription = handle.subscribe(envelope -> this.handleInbound(managedSession, envelope));
+        PlayerKernelLog.session(
+                session.id(), playerName, "CREATED",
+                "endpoint=" + endpoint.host() + ":" + endpoint.port()
+                        + " lifecycle=" + session.lifecycleState()
+                        + " protocol=" + session.protocolState()
+        );
 
         return publicSession;
     }
@@ -161,6 +170,10 @@ public final class ViaProxyBackendSessionManager {
             return CompletableFuture.failedFuture(new IllegalStateException("backend session is not active"));
         }
         if (managedSession.connecting.compareAndSet(false, true)) {
+            PlayerKernelLog.session(
+                    managedSession.session.id(), managedSession.playerName, "CONNECTING",
+                    "endpoint=" + managedSession.session.endpoint()
+            );
             this.startConnect(managedSession);
         }
         return managedSession.ready;
@@ -186,6 +199,10 @@ public final class ViaProxyBackendSessionManager {
                 return;
             }
 
+            PlayerKernelLog.lifecycle(
+                    session.id(), managedSession.playerName, "TCP_CONNECTED",
+                    "lifecycle=" + session.lifecycleState()
+            );
             final Channel secondary = transport.secondaryChannel();
             if (secondary == null || !secondary.isActive()) {
                 final IllegalStateException error =
@@ -225,7 +242,7 @@ public final class ViaProxyBackendSessionManager {
                             IntendedState.LOGIN
                     );
             runtime.send(transport.envelope(PacketDirection.SERVERBOUND, handshake))
-                    .thenRun(() -> session.advanceProtocolState(ProtocolState.LOGIN))
+                    .thenRun(() -> this.advanceProtocol(managedSession, ProtocolState.LOGIN, "HANDSHAKE_SENT"))
                     .thenCompose(nothing -> runtime.send(
                             transport.envelope(PacketDirection.SERVERBOUND, loginHello)))
                     .whenComplete((nothing, sendError) -> {
@@ -233,6 +250,10 @@ public final class ViaProxyBackendSessionManager {
                             managedSession.ready.completeExceptionally(sendError);
                             this.close(managedSession, sendError);
                         } else {
+                            PlayerKernelLog.session(
+                                    session.id(), managedSession.playerName, "LOGIN_HELLO_SENT",
+                                    "protocol=" + session.protocolState()
+                            );
                             managedSession.ready.complete(null);
                         }
                     });
@@ -280,16 +301,49 @@ public final class ViaProxyBackendSessionManager {
                         if (filter.test(packet)) {
                             final PacketEnvelope<Packet> encoded =
                                     target.transport.envelope(PacketDirection.SERVERBOUND, packet);
+                            target.routeMatched.increment();
+                            if (PlayerKernelLog.packetTraceEnabled()) {
+                                PlayerKernelLog.route(
+                                        target.session.id(), target.playerName, "MATCHED",
+                                        "packet=" + packet.getClass().getSimpleName()
+                                                + " packetId=" + encoded.packetId()
+                                );
+                            }
                             final PacketEnvelope<Packet> isolated = new PacketEnvelope<>(
                                     target.session.id(), PacketDirection.SERVERBOUND,
                                     encoded.protocolState(), encoded.protocolVersion(), encoded.packetId(),
                                     encoded.packetType().orElse(null), null, encoded.payload()
                             );
                             target.runtime.send(isolated).whenComplete((ignored, error) -> {
-                                if (error != null) reportRouteError(errorHandler, error);
+                                if (error != null) {
+                                    target.routeFailed.increment();
+                                    if (PlayerKernelLog.packetTraceEnabled()) {
+                                        PlayerKernelLog.route(
+                                                target.session.id(), target.playerName, "SEND_FAILED",
+                                                "packet=" + packet.getClass().getSimpleName()
+                                                        + " error=" + error
+                                        );
+                                    }
+                                    reportRouteError(errorHandler, error);
+                                } else {
+                                    target.routeSent.increment();
+                                    if (PlayerKernelLog.packetTraceEnabled()) {
+                                        PlayerKernelLog.route(
+                                                target.session.id(), target.playerName, "SENT",
+                                                "packet=" + packet.getClass().getSimpleName()
+                                        );
+                                    }
+                                }
                             });
                         }
                     } catch (final Throwable error) {
+                        target.routeFailed.increment();
+                        if (PlayerKernelLog.packetTraceEnabled()) {
+                            PlayerKernelLog.route(
+                                    target.session.id(), target.playerName, "ROUTE_FAILED",
+                                    "packet=" + packet.getClass().getSimpleName() + " error=" + error
+                            );
+                        }
                         reportRouteError(errorHandler, error);
                     }
                 }
@@ -337,11 +391,51 @@ public final class ViaProxyBackendSessionManager {
             } else {
                 primaryBackend.eventLoop().execute(register);
             }
+            target.routeStatsTask = primaryBackend.eventLoop().scheduleAtFixedRate(
+                    () -> this.logRouteStats(target), 30, 30, TimeUnit.SECONDS
+            );
+            PlayerKernelLog.route(
+                    target.session.id(), target.playerName, "INSTALLED",
+                    "source=primary-serverbound phase=PLAY trace=" + PlayerKernelLog.packetTraceEnabled()
+            );
         } catch (final RuntimeException error) {
             subscription.close();
             throw error;
         }
         return subscription;
+    }
+
+    private void logRouteStats(final ManagedSession managedSession) {
+        final long matched = managedSession.routeMatched.sum();
+        final long sent = managedSession.routeSent.sum();
+        final long failed = managedSession.routeFailed.sum();
+        if (matched == 0 && failed == 0) {
+            return;
+        }
+        PlayerKernelLog.route(
+                managedSession.session.id(), managedSession.playerName, "STATS",
+                String.format(
+                        java.util.Locale.ROOT,
+                        "matched=%d sent=%d failed=%d pending=%d",
+                        matched, sent, failed, Math.max(0L, matched - sent - failed)
+                )
+        );
+    }
+
+    private void advanceProtocol(
+            final ManagedSession managedSession,
+            final ProtocolState next,
+            final String event
+    ) {
+        final ProtocolState previous = managedSession.session.protocolState();
+        managedSession.session.advanceProtocolState(next);
+        final ProtocolState current = managedSession.session.protocolState();
+        if (previous != current) {
+            PlayerKernelLog.session(
+                    managedSession.session.id(), managedSession.playerName, event,
+                    "protocol=" + previous + " -> " + current
+            );
+        }
     }
 
     private static void reportRouteError(
@@ -368,6 +462,15 @@ public final class ViaProxyBackendSessionManager {
         if (packet == null) {
             return;
         }
+        if (PlayerKernelLog.packetTraceEnabled()) {
+            PlayerKernelLog.session(
+                    managedSession.session.id(), managedSession.playerName, "INBOUND",
+                    "direction=" + envelope.direction()
+                            + " protocol=" + envelope.protocolState()
+                            + " packet=" + packet.getClass().getSimpleName()
+                            + " packetId=" + envelope.packetId()
+            );
+        }
         if (packet instanceof S2CLoginCompressionPacket compression) {
             final Channel channel = managedSession.transport.secondaryChannel();
             if (channel != null) {
@@ -383,13 +486,13 @@ public final class ViaProxyBackendSessionManager {
             if (envelope.protocolVersion() < 764) {
                 try {
                     managedSession.transport.advanceLegacyLoginToPlay();
-                    managedSession.session.advanceProtocolState(ProtocolState.PLAY);
+                    this.advanceProtocol(managedSession, ProtocolState.PLAY, "LOGIN_SUCCESS");
                 } catch (final Throwable error) {
                     this.close(managedSession, error);
                 }
             } else {
                 this.send(managedSession, new C2SLoginAcknowledgedPacket(), () ->
-                        managedSession.session.advanceProtocolState(ProtocolState.CONFIGURATION));
+                        this.advanceProtocol(managedSession, ProtocolState.CONFIGURATION, "LOGIN_SUCCESS"));
             }
         } else if (packet instanceof S2CConfigSelectKnownPacksPacket) {
             this.send(managedSession, new C2SConfigSelectKnownPacksPacket(List.of()), null);
@@ -402,7 +505,7 @@ public final class ViaProxyBackendSessionManager {
                     new IllegalStateException("backend rejected CONFIGURATION: " + disconnect.reason));
         } else if (packet instanceof S2CConfigFinishConfigurationPacket) {
             this.send(managedSession, new C2SConfigFinishConfigurationPacket(), () ->
-                    managedSession.session.advanceProtocolState(ProtocolState.PLAY));
+                    this.advanceProtocol(managedSession, ProtocolState.PLAY, "CONFIG_FINISHED"));
         } else if (packet instanceof S2CPlayKeepAlivePacket keepAlive) {
             this.send(managedSession, new C2SPlayKeepAlivePacket(keepAlive.id), null);
         }
@@ -434,6 +537,15 @@ public final class ViaProxyBackendSessionManager {
         if (!managedSession.terminating.compareAndSet(false, true)) {
             return managedSession.closeFuture;
         }
+        PlayerKernelLog.lifecycle(
+                managedSession.session.id(), managedSession.playerName, "CLOSING",
+                "lifecycle=" + managedSession.session.lifecycleState()
+                        + (cause == null ? "" : " cause=" + cause)
+        );
+        if (managedSession.routeStatsTask != null) {
+            managedSession.routeStatsTask.cancel(false);
+            this.logRouteStats(managedSession);
+        }
         if (managedSession.subscription != null) {
             managedSession.subscription.close();
         }
@@ -452,8 +564,16 @@ public final class ViaProxyBackendSessionManager {
             this.managed.remove(managedSession.session.id(), managedSession);
             this.registry.remove(managedSession.session.id(), managedSession.publicSession.handle());
             if (error != null) {
+                PlayerKernelLog.lifecycle(
+                        managedSession.session.id(), managedSession.playerName, "CLOSE_FAILED",
+                        "error=" + error
+                );
                 managedSession.closeFuture.completeExceptionally(error);
             } else {
+                PlayerKernelLog.lifecycle(
+                        managedSession.session.id(), managedSession.playerName, "CLOSED",
+                        "lifecycle=" + managedSession.session.lifecycleState()
+                );
                 managedSession.closeFuture.complete(null);
             }
         });
@@ -478,6 +598,11 @@ public final class ViaProxyBackendSessionManager {
         private final AtomicBoolean connecting = new AtomicBoolean();
         private final CompletableFuture<Void> ready;
         private final C2SLoginHelloPacket loginHello;
+        private final String playerName;
+        private final LongAdder routeMatched = new LongAdder();
+        private final LongAdder routeSent = new LongAdder();
+        private final LongAdder routeFailed = new LongAdder();
+        private volatile ScheduledFuture<?> routeStatsTask;
         private final java.util.concurrent.CopyOnWriteArrayList<PacketRoutingSubscription> routes =
                 new java.util.concurrent.CopyOnWriteArrayList<>();
         private final CompletableFuture<Void> closeFuture = new CompletableFuture<>();
@@ -490,6 +615,7 @@ public final class ViaProxyBackendSessionManager {
                 final ViaProxyBackendSession publicSession,
                 final ProxyConnection primary,
                 final C2SLoginHelloPacket loginHello,
+                final String playerName,
                 final CompletableFuture<Void> ready
         ) {
             this.session = session;
@@ -498,6 +624,7 @@ public final class ViaProxyBackendSessionManager {
             this.publicSession = publicSession;
             this.primary = primary;
             this.loginHello = loginHello;
+            this.playerName = playerName;
             this.ready = ready;
         }
     }
