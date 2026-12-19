@@ -47,6 +47,17 @@ The transport-neutral session model currently includes:
 
 The session model does not own a socket yet. The upcoming transport SPI will connect this state model to a ViaProxy-backed implementation without adding ViaProxy or Netty dependencies to the core.
 
+## Transport SPI
+
+The core transport boundary consists of:
+
+- `BackendTransport<P>`: asynchronously opens a connection to a `BackendEndpoint`.
+- `BackendConnection<P>`: sends serverbound packet envelopes, closes the owned connection, and reports whether it is open.
+- `PacketReceiver<P>`: receives clientbound packet envelopes from that backend.
+- `BackendSessionRuntime<P>`: owns one session's transport connection, validates session identity and packet direction, and publishes inbound packets through the session event dispatcher.
+
+The runtime is covered by fake-transport tests, including asynchronous connect, inbound/outbound packet flow, connect failure, and close-during-connect. No real network adapter is included yet.
+
 ## Project layout
 
 - src/main/java/dev/xd1137/playerkernel: transport-neutral API and core.
