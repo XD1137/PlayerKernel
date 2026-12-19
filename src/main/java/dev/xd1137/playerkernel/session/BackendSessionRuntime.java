@@ -145,7 +145,9 @@ public final class BackendSessionRuntime<P> {
             if (this.closeFuture != null) {
                 return this.closeFuture;
             }
-            if (!this.session.beginClose()) {
+            final SessionLifecycleState lifecycle = this.session.lifecycleState();
+            if (lifecycle != SessionLifecycleState.FAILED
+                    && !this.session.beginClose()) {
                 return CompletableFuture.completedFuture(null);
             }
             result = new CompletableFuture<>();
@@ -153,7 +155,9 @@ public final class BackendSessionRuntime<P> {
             current = this.connection;
             pendingConnect = current == null ? this.connectFuture : null;
             if (current == null && pendingConnect == null) {
-                this.session.markClosed();
+                if (this.session.lifecycleState() == SessionLifecycleState.CLOSING) {
+                    this.session.markClosed();
+                }
                 result.complete(null);
                 return result;
             }
