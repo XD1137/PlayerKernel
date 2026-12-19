@@ -14,11 +14,20 @@ java {
 dependencies {
     implementation project(":")
     compileOnly files(providers.gradleProperty("viaProxyJar").get())
+
+    testImplementation platform("org.junit:junit-bom:5.11.4")
+    testImplementation "org.junit.jupiter:junit-jupiter"
+    testImplementation files(providers.gradleProperty("viaProxyJar").get())
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = "UTF-8"
     options.release = 21
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
 }
 
 tasks.jar {
