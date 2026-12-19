@@ -60,6 +60,14 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
     public ViaProxyBackendTransport(
             final ProxyConnection primary,
             final UUID sessionId,
+            final Executor connectExecutor
+    ) {
+        this(primary, sessionId, null, null, connectExecutor);
+    }
+
+    public ViaProxyBackendTransport(
+            final ProxyConnection primary,
+            final UUID sessionId,
             final GameProfile loginProfile,
             final C2SLoginHelloPacket loginHello
     ) {
