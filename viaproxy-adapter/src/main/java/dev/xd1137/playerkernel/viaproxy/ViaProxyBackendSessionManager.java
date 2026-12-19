@@ -12,8 +12,10 @@ import dev.xd1137.playerkernel.session.BackendSessionRegistry;
 import dev.xd1137.playerkernel.session.BackendSessionRuntime;
 import dev.xd1137.playerkernel.session.SessionLifecycleState;
 import io.netty.channel.Channel;
-import io.netty.channel.ChannelFutureListener;
+import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.channel.ChannelHandlerContext;
 import net.raphimc.netminecraft.constants.ConnectionState;
+import net.raphimc.netminecraft.constants.MCPipeline;
 import net.raphimc.netminecraft.constants.IntendedState;
 import net.raphimc.netminecraft.packet.Packet;
 import net.raphimc.netminecraft.packet.impl.configuration.C2SConfigCookieResponsePacket;
@@ -35,7 +37,6 @@ import net.raphimc.netminecraft.packet.impl.login.S2CLoginHelloPacket;
 import net.raphimc.netminecraft.packet.impl.play.C2SPlayKeepAlivePacket;
 import net.raphimc.netminecraft.packet.impl.play.S2CPlayKeepAlivePacket;
 import net.raphimc.viaproxy.ViaProxy;
-import net.raphimc.viaproxy.proxy.packethandler.PacketHandler;
 import net.raphimc.viaproxy.proxy.session.ProxyConnection;
 
 import java.net.InetSocketAddress;
@@ -259,50 +260,42 @@ public final class ViaProxyBackendSessionManager {
             throw new IllegalStateException("primary client channel is not open");
         }
 
-        final PacketHandler packetHandler = new PacketHandler(target.primary) {
+        final String handlerName = "playerkernel-route-" + UUID.randomUUID();
+        final ChannelInboundHandlerAdapter packetTap = new ChannelInboundHandlerAdapter() {
             @Override
-            public boolean handleC2P(final Packet packet, final List<ChannelFutureListener> listeners) {
-                if (target.terminating.get()
-                        || target.session.lifecycleState() != SessionLifecycleState.CONNECTED
-                        || target.session.protocolState() != ProtocolState.PLAY
-                        || target.primary.getC2pConnectionState() != ConnectionState.PLAY) {
-                    return true;
-                }
-                try {
-                    if (!filter.test(packet)) {
-                        return true;
-                    }
-                    final PacketEnvelope<Packet> encoded =
-                            target.transport.envelope(PacketDirection.SERVERBOUND, packet);
-                    final PacketEnvelope<Packet> isolated = new PacketEnvelope<>(
-                            target.session.id(),
-                            PacketDirection.SERVERBOUND,
-                            encoded.protocolState(),
-                            encoded.protocolVersion(),
-                            encoded.packetId(),
-                            encoded.packetType().orElse(null),
-                            null,
-                            encoded.payload()
-                    );
-                    target.runtime.send(isolated).whenComplete((ignored, error) -> {
-                        if (error != null) {
-                            reportRouteError(errorHandler, error);
+            public void channelRead(final ChannelHandlerContext context, final Object message) throws Exception {
+                if (message instanceof Packet packet
+                        && !target.terminating.get()
+                        && target.session.lifecycleState() == SessionLifecycleState.CONNECTED
+                        && target.session.protocolState() == ProtocolState.PLAY
+                        && target.primary.getC2pConnectionState() == ConnectionState.PLAY) {
+                    try {
+                        if (filter.test(packet)) {
+                            final PacketEnvelope<Packet> encoded =
+                                    target.transport.envelope(PacketDirection.SERVERBOUND, packet);
+                            final PacketEnvelope<Packet> isolated = new PacketEnvelope<>(
+                                    target.session.id(), PacketDirection.SERVERBOUND,
+                                    encoded.protocolState(), encoded.protocolVersion(), encoded.packetId(),
+                                    encoded.packetType().orElse(null), null, encoded.payload()
+                            );
+                            target.runtime.send(isolated).whenComplete((ignored, error) -> {
+                                if (error != null) reportRouteError(errorHandler, error);
+                            });
                         }
-                    });
-                } catch (final Throwable error) {
-                    reportRouteError(errorHandler, error);
+                    } catch (final Throwable error) {
+                        reportRouteError(errorHandler, error);
+                    }
                 }
-                return true;
+                context.fireChannelRead(message);
             }
         };
-
         final AtomicReference<PacketRoutingSubscription> self = new AtomicReference<>();
         final PacketRoutingSubscription subscription = new PacketRoutingSubscription(() -> {
             try {
                 if (clientChannel.eventLoop().inEventLoop()) {
-                    target.primary.getPacketHandlers().remove(packetHandler);
+                    clientChannel.pipeline().remove(handlerName);
                 } else {
-                    clientChannel.eventLoop().execute(() -> target.primary.getPacketHandlers().remove(packetHandler));
+                    clientChannel.eventLoop().execute(() -> { if (clientChannel.pipeline().context(handlerName) != null) clientChannel.pipeline().remove(handlerName); });
                 }
             } catch (final RuntimeException ignored) {
                 // The primary event loop may already be shutting down.
@@ -318,8 +311,9 @@ public final class ViaProxyBackendSessionManager {
         try {
             final Runnable register = () -> {
                 if (!subscription.isClosed() && clientChannel.isOpen()
-                        && !target.terminating.get()) {
-                    target.primary.getPacketHandlers().add(packetHandler);
+                        && !target.terminating.get()
+                        && clientChannel.pipeline().context(MCPipeline.HANDLER_HANDLER_NAME) != null) {
+                    clientChannel.pipeline().addBefore(MCPipeline.HANDLER_HANDLER_NAME, handlerName, packetTap);
                 }
             };
             if (clientChannel.eventLoop().inEventLoop()) {
