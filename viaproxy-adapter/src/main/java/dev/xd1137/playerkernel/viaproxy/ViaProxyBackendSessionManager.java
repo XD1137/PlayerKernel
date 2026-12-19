@@ -362,6 +362,17 @@ public final class ViaProxyBackendSessionManager {
                 // The primary event loop may already be shutting down.
             }
             target.routes.remove(self.get());
+            if (target.routes.isEmpty()) {
+                final ScheduledFuture<?> statsTask = target.routeStatsTask;
+                if (statsTask != null) {
+                    statsTask.cancel(false);
+                    target.routeStatsTask = null;
+                    this.logRouteStats(target);
+                }
+                PlayerKernelLog.route(
+                        target.session.id(), target.playerName, "REMOVED", "active-routes=0"
+                );
+            }
         });
         self.set(subscription);
         target.routes.add(subscription);
@@ -385,19 +396,22 @@ public final class ViaProxyBackendSessionManager {
                     return;
                 }
                 primaryBackend.pipeline().addBefore(MCPipeline.HANDLER_HANDLER_NAME, handlerName, packetTap);
+                if (target.routeStatsTask == null) {
+                    target.routeStatsTask = primaryBackend.eventLoop().scheduleAtFixedRate(
+                            () -> this.logRouteStats(target), 30, 30, TimeUnit.SECONDS
+                    );
+                }
+                PlayerKernelLog.route(
+                        target.session.id(), target.playerName, "INSTALLED",
+                        "source=primary-serverbound phase=PLAY trace=" + PlayerKernelLog.packetTraceEnabled()
+                                + " active-routes=" + target.routes.size()
+                );
             };
             if (primaryBackend.eventLoop().inEventLoop()) {
                 register.run();
             } else {
                 primaryBackend.eventLoop().execute(register);
             }
-            target.routeStatsTask = primaryBackend.eventLoop().scheduleAtFixedRate(
-                    () -> this.logRouteStats(target), 30, 30, TimeUnit.SECONDS
-            );
-            PlayerKernelLog.route(
-                    target.session.id(), target.playerName, "INSTALLED",
-                    "source=primary-serverbound phase=PLAY trace=" + PlayerKernelLog.packetTraceEnabled()
-            );
         } catch (final RuntimeException error) {
             subscription.close();
             throw error;
