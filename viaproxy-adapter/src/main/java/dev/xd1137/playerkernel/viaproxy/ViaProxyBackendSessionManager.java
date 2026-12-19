@@ -36,6 +36,7 @@ import net.raphimc.netminecraft.packet.impl.login.S2CLoginDisconnectPacket;
 import net.raphimc.netminecraft.packet.impl.login.S2CLoginGameProfilePacket;
 import net.raphimc.netminecraft.packet.impl.login.S2CLoginHelloPacket;
 import net.raphimc.netminecraft.packet.impl.play.C2SPlayKeepAlivePacket;
+import net.raphimc.netminecraft.packet.impl.play.C2SPlayKeepAlivePacket;
 import net.raphimc.netminecraft.packet.impl.play.S2CPlayKeepAlivePacket;
 import net.raphimc.viaproxy.ViaProxy;
 import net.raphimc.viaproxy.proxy.session.ProxyConnection;
@@ -270,6 +271,7 @@ public final class ViaProxyBackendSessionManager {
                     final ChannelPromise promise
             ) throws Exception {
                 if (message instanceof Packet packet
+                        && !(packet instanceof C2SPlayKeepAlivePacket)
                         && !target.terminating.get()
                         && target.session.lifecycleState() == SessionLifecycleState.CONNECTED
                         && target.session.protocolState() == ProtocolState.PLAY
