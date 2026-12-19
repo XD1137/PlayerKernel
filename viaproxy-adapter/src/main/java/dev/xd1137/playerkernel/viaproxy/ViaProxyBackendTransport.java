@@ -182,12 +182,14 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
 
                         @Override
                         protected void channelRead0(final ChannelHandlerContext context, final Packet packet) {
-                            receiver.receive(ViaProxyPacketEnvelopeFactory.create(
+                            final PacketEnvelope<Packet> envelope = ViaProxyPacketEnvelopeFactory.create(
                                     ViaProxyBackendTransport.this.sessionId,
                                     PacketDirection.CLIENTBOUND,
                                     context.channel(),
                                     packet
-                            ));
+                            );
+                            PlayerKernelLog.inboundPacket(envelope);
+                            receiver.receive(envelope);
                         }
 
                         @Override
