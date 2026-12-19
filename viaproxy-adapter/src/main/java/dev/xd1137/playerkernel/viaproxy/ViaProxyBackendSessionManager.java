@@ -178,7 +178,7 @@ public final class ViaProxyBackendSessionManager {
             if (secondary == null || !secondary.isActive()) {
                 final IllegalStateException error =
                         new IllegalStateException("secondary backend channel became inactive after connect");
-                ready.completeExceptionally(error);
+                managedSession.ready.completeExceptionally(error);
                 this.close(managedSession, error);
                 return;
             }
@@ -221,7 +221,7 @@ public final class ViaProxyBackendSessionManager {
                             managedSession.ready.completeExceptionally(sendError);
                             this.close(managedSession, sendError);
                         } else {
-                            ready.complete(null);
+                            managedSession.ready.complete(null);
                         }
                     });
         });
