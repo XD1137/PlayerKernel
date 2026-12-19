@@ -6,6 +6,8 @@ import dev.xd1137.playerkernel.packet.PacketEnvelope;
 import dev.xd1137.playerkernel.packet.ProtocolState;
 import dev.xd1137.playerkernel.session.BackendEndpoint;
 import dev.xd1137.playerkernel.session.BackendSession;
+import dev.xd1137.playerkernel.session.BackendSessionHandle;
+import dev.xd1137.playerkernel.session.BackendSessionRegistry;
 import dev.xd1137.playerkernel.session.BackendSessionRuntime;
 import dev.xd1137.playerkernel.session.SessionLifecycleState;
 import io.netty.channel.Channel;
@@ -53,7 +55,13 @@ import java.util.function.Consumer;
  * primary client connection.
  */
 public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
+    private static final BackendSessionRegistry<Packet> SESSION_REGISTRY = new BackendSessionRegistry<>();
     private final Map<UUID, ActiveSession> activeSessions = new ConcurrentHashMap<>();
+
+    /** Public application API for discovering and controlling active ViaProxy backend sessions. */
+    public static BackendSessionRegistry<Packet> sessions() {
+        return SESSION_REGISTRY;
+    }
 
     @Override
     public void onEnable() {
@@ -98,8 +106,10 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
                 primary, session.id(), loginProfile, loginHello
         );
         final BackendSessionRuntime<Packet> runtime = new BackendSessionRuntime<>(session, transport);
-        final ActiveSession handle = new ActiveSession(session, transport, runtime, primary);
+        final BackendSessionHandle<Packet> publicHandle = runtime.handle();
+        final ActiveSession handle = new ActiveSession(session, transport, runtime, publicHandle, primary);
         this.activeSessions.put(session.id(), handle);
+        SESSION_REGISTRY.register(publicHandle);
 
         handle.subscription = runtime.packetEvents().subscribe(envelope -> this.handleInbound(handle, envelope));
 
@@ -319,6 +329,7 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
         }
         handle.runtime.closeAsync().whenComplete((ignored, closeError) -> {
             this.activeSessions.remove(handle.session.id(), handle);
+            SESSION_REGISTRY.remove(handle.session.id(), handle.publicHandle);
             if (closeError != null) {
                 System.out.println("[PlayerKernel] Secondary session cleanup failed: " + closeError);
             } else {
@@ -331,6 +342,7 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
         private final BackendSession session;
         private final ViaProxyBackendTransport transport;
         private final BackendSessionRuntime<Packet> runtime;
+        private final BackendSessionHandle<Packet> publicHandle;
         @SuppressWarnings("unused")
         private final ProxyConnection primary;
         private final AtomicBoolean terminating = new AtomicBoolean();
@@ -341,11 +353,13 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
                 final BackendSession session,
                 final ViaProxyBackendTransport transport,
                 final BackendSessionRuntime<Packet> runtime,
+                final BackendSessionHandle<Packet> publicHandle,
                 final ProxyConnection primary
         ) {
             this.session = session;
             this.transport = transport;
             this.runtime = runtime;
+            this.publicHandle = publicHandle;
             this.primary = primary;
         }
     }
