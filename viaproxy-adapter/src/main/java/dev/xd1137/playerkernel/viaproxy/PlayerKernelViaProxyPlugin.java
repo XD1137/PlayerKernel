@@ -207,10 +207,22 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
         if (packet instanceof S2CLoginGameProfilePacket success) {
             System.out.println("[PlayerKernel] SECOND LOGIN SUCCESS: server accepted "
                     + success.name + " uuid=" + success.uuid);
-            this.send(handle, new C2SLoginAcknowledgedPacket(), () -> {
-                handle.session.advanceProtocolState(ProtocolState.CONFIGURATION);
-                System.out.println("[PlayerKernel] SECOND LOGIN ACK sent; entering CONFIGURATION.");
-            });
+            if (envelope.protocolVersion() < 764) {
+                try {
+                    handle.transport.advanceLegacyLoginToPlay();
+                    handle.session.advanceProtocolState(ProtocolState.PLAY);
+                    System.out.println("[PlayerKernel] Legacy protocol "
+                            + envelope.protocolVersion()
+                            + " has no Login Acknowledged or CONFIGURATION phase; entering PLAY directly.");
+                } catch (final Throwable stateError) {
+                    this.closeSession(handle, stateError);
+                }
+            } else {
+                this.send(handle, new C2SLoginAcknowledgedPacket(), () -> {
+                    handle.session.advanceProtocolState(ProtocolState.CONFIGURATION);
+                    System.out.println("[PlayerKernel] SECOND LOGIN ACK sent; entering CONFIGURATION.");
+                });
+            }
             return;
         }
 
