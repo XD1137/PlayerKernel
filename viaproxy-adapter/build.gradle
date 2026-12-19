@@ -5,6 +5,11 @@ plugins {
 group = "dev.xd1137"
 version = rootProject.version
 
+// Repositories declared by the root project are not inherited by subprojects.
+repositories {
+    mavenCentral()
+}
+
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(21)
