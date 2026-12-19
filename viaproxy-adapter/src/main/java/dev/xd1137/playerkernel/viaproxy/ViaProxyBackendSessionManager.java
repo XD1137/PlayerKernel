@@ -299,7 +299,11 @@ public final class ViaProxyBackendSessionManager {
         final AtomicReference<PacketRoutingSubscription> self = new AtomicReference<>();
         final PacketRoutingSubscription subscription = new PacketRoutingSubscription(() -> {
             try {
-                clientChannel.eventLoop().execute(() -> target.primary.getPacketHandlers().remove(packetHandler));
+                if (clientChannel.eventLoop().inEventLoop()) {
+                    target.primary.getPacketHandlers().remove(packetHandler);
+                } else {
+                    clientChannel.eventLoop().execute(() -> target.primary.getPacketHandlers().remove(packetHandler));
+                }
             } catch (final RuntimeException ignored) {
                 // The primary event loop may already be shutting down.
             }
@@ -312,12 +316,17 @@ public final class ViaProxyBackendSessionManager {
             throw new IllegalStateException("backend session began closing while route was being registered");
         }
         try {
-            clientChannel.eventLoop().execute(() -> {
+            final Runnable register = () -> {
                 if (!subscription.isClosed() && clientChannel.isOpen()
                         && !target.terminating.get()) {
                     target.primary.getPacketHandlers().add(packetHandler);
                 }
-            });
+            };
+            if (clientChannel.eventLoop().inEventLoop()) {
+                register.run();
+            } else {
+                clientChannel.eventLoop().execute(register);
+            }
         } catch (final RuntimeException error) {
             subscription.close();
             throw error;
