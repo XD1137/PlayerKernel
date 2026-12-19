@@ -28,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -73,6 +74,8 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
 
         final AtomicBoolean pingSent = new AtomicBoolean();
         final AtomicLong pingStartedAt = new AtomicLong();
+        final AtomicBoolean finished = new AtomicBoolean();
+        final AtomicReference<PacketEventDispatcherSubscription> subscriptionRef = new AtomicReference<>();
         final PacketEventDispatcherSubscription subscription = new PacketEventDispatcherSubscription(
                 runtime.packetEvents().subscribe(envelope -> {
                     final Packet packet = envelope.decodedPacket().orElse(null);
@@ -87,7 +90,7 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
                             );
                             runtime.send(ping).whenComplete((ignored, error) -> {
                                 if (error != null) {
-                                    this.finishProbe(session.id(), runtime, subscription, error);
+                                    this.finishProbe(session.id(), runtime, subscriptionRef.get(), finished, error);
                                 }
                             });
                         }
@@ -95,14 +98,15 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
                         final long elapsed = Math.max(0L, System.currentTimeMillis() - pingStartedAt.get());
                         System.out.println("[PlayerKernel] SECOND STATUS PONG: payload="
                                 + pong.startTime + ", elapsed=" + elapsed + "ms");
-                        this.finishProbe(session.id(), runtime, subscription, null);
+                        this.finishProbe(session.id(), runtime, subscriptionRef.get(), finished, null);
                     }
                 })
         );
+        subscriptionRef.set(subscription);
 
         runtime.connect().whenComplete((ignored, connectError) -> {
             if (connectError != null) {
-                this.finishProbe(session.id(), runtime, subscription, connectError);
+                this.finishProbe(session.id(), runtime, subscription, finished, connectError);
                 return;
             }
 
@@ -116,7 +120,7 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
 
             secondaryChannel.eventLoop().schedule(() -> {
                 if (session.lifecycleState().name().equals("CONNECTED")) {
-                    this.finishProbe(session.id(), runtime, subscription,
+                    this.finishProbe(session.id(), runtime, subscription, finished,
                             new java.util.concurrent.TimeoutException("secondary STATUS probe timed out"));
                 }
             }, 15, TimeUnit.SECONDS);
@@ -146,7 +150,7 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
                     })
                     .whenComplete((nothing, error) -> {
                         if (error != null) {
-                            this.finishProbe(session.id(), runtime, subscription, error);
+                            this.finishProbe(session.id(), runtime, subscription, finished, error);
                         } else {
                             System.out.println("[PlayerKernel] Independent STATUS request sent; primarySessionUnchanged="
                                     + (ProxyConnection.fromChannel(clientChannel) == primary));
@@ -159,8 +163,12 @@ public final class PlayerKernelViaProxyPlugin extends ViaProxyPlugin {
             final UUID sessionId,
             final BackendSessionRuntime<Packet> runtime,
             final PacketEventDispatcherSubscription subscription,
+            final AtomicBoolean finished,
             final Throwable error
     ) {
+        if (!finished.compareAndSet(false, true)) {
+            return;
+        }
         if (error != null) {
             System.out.println("[PlayerKernel] Secondary STATUS probe failed: " + error);
         }
