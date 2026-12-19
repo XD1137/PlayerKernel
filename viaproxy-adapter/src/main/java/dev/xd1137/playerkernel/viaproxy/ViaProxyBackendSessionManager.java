@@ -129,7 +129,7 @@ public final class ViaProxyBackendSessionManager {
 
         final BackendSession session = new BackendSession(endpoint);
         final ViaProxyBackendTransport transport = new ViaProxyBackendTransport(
-                primary, session.id(), loginProfile, loginHello
+                primary, session.id(), loginProfile, loginHello, playerName
         );
         final BackendSessionRuntime<Packet> runtime = new BackendSessionRuntime<>(session, transport);
         final BackendSessionHandle<Packet> handle = runtime.handle();

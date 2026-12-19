@@ -84,7 +84,7 @@ final class PlayerKernelLog {
      * Payload bytes are never dumped; the two protocol-777 rotation decoders
      * expose their semantic fields for focused integration diagnostics.
      */
-    static void inboundPacket(final PacketEnvelope<Packet> envelope) {
+    static void inboundPacket(final PacketEnvelope<Packet> envelope, final String playerName) {
         if (!TRACE_PACKETS || envelope.protocolState() != ProtocolState.PLAY) {
             return;
         }
@@ -114,7 +114,7 @@ final class PlayerKernelLog {
                     .append(String.format(Locale.ROOT, "%.3f", headRotation.headYawDegrees()));
         }
 
-        write("PACKET", envelope.sessionId(), "-", "INBOUND", detail.toString());
+        write("PACKET", envelope.sessionId(), playerName, "INBOUND", detail.toString());
     }
 
     private static void write(
