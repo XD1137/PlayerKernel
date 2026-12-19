@@ -141,6 +141,15 @@ public final class ViaProxyBackendSessionManager {
         return publicSession;
     }
 
+    /** Closes and unregisters one managed session. */
+    public CompletionStage<Void> close(final UUID sessionId) {
+        Objects.requireNonNull(sessionId, "sessionId");
+        final ManagedSession managedSession = this.managed.get(sessionId);
+        return managedSession == null
+                ? CompletableFuture.completedFuture(null)
+                : this.close(managedSession, null);
+    }
+
     /** Starts the secondary connection once and sends its LOGIN handshake/hello. */
     public CompletionStage<Void> connect(final UUID sessionId) {
         Objects.requireNonNull(sessionId, "sessionId");
@@ -413,9 +422,11 @@ public final class ViaProxyBackendSessionManager {
         managedSession.routes.clear();
         if (cause != null) {
             managedSession.session.markFailed(cause);
-        } else if (!managedSession.connecting.get()) {
-            managedSession.ready.completeExceptionally(
-                    new java.util.concurrent.CancellationException("session closed before connect"));
+        }
+        if (!managedSession.connecting.get()) {
+            managedSession.ready.completeExceptionally(cause != null
+                    ? cause
+                    : new java.util.concurrent.CancellationException("session closed before connect"));
         }
         final CompletionStage<Void> closing = managedSession.runtime.closeAsync();
         closing.whenComplete((ignored, error) -> {
