@@ -130,6 +130,28 @@ creates an envelope from the secondary channel's current NetMinecraft registry.
 `send(PacketEnvelope<Packet>)` is available when an application needs explicit
 packet metadata or raw-payload handling.
 
+A route can be enabled explicitly after the secondary session reaches PLAY:
+
+```java
+session.ready().thenRun(() -> {
+    // The route activates only when both the primary and secondary sessions are in PLAY.
+    PacketRoutingSubscription route = session.routePrimaryPackets(
+            packet -> shouldMirrorToWorker(packet),
+            Throwable::printStackTrace
+    );
+});
+```
+
+The router observes ViaProxy's primary `PacketHandler.handleC2P` path. Matching
+client-to-server packets continue to the original backend and a separately serialized
+copy is sent to the selected secondary session. It does not steal packets from the
+primary connection, share mutable Packet instances between event loops, or forward
+secondary server responses to the primary client. Secondary clientbound packets remain
+available through `session.subscribe(...)`. Close the returned route subscription to
+stop forwarding; closing the session also removes all its routes. No packets are routed
+unless an application explicitly installs a route.
+
+
 The plugin currently retains its automatic `PKProbe` session on each client login
 as an integration smoke test. Applications can create additional named sessions
 through the manager. The manager closes all sessions when the ViaProxy plugin is
