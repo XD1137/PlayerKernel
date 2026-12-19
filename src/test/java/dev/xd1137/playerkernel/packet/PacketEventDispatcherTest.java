@@ -50,4 +50,25 @@ class PacketEventDispatcherTest {
         second.close();
         assertEquals(0, dispatcher.listenerCount());
     }
+    @Test
+    void isolatesListenerFailuresAndContinuesDispatch() {
+        final PacketEventDispatcher<String> dispatcher = new PacketEventDispatcher<>();
+        final AtomicInteger laterListenerCalls = new AtomicInteger();
+        final RuntimeException failure = new RuntimeException("application callback failed");
+        final java.util.List<Throwable> reported = new java.util.ArrayList<>();
+        dispatcher.subscribe(packet -> {
+            throw failure;
+        }, reported::add);
+        dispatcher.subscribe(packet -> laterListenerCalls.incrementAndGet());
+
+        final PacketEnvelope<String> packet = new PacketEnvelope<>(
+                UUID.randomUUID(), PacketDirection.CLIENTBOUND, ProtocolState.PLAY,
+                777, 0x01, "S2C_TEST", "decoded", new byte[0]
+        );
+
+        assertDoesNotThrow(() -> dispatcher.publish(packet));
+        assertEquals(1, laterListenerCalls.get());
+        assertEquals(java.util.List.of(failure), reported);
+    }
+
 }
