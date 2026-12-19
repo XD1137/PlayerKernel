@@ -130,7 +130,7 @@ creates an envelope from the secondary channel's current NetMinecraft registry.
 `send(PacketEnvelope<Packet>)` is available when an application needs explicit
 packet metadata or raw-payload handling.
 
-A route can be enabled explicitly after the secondary session reaches PLAY:
+A route can be installed before connecting; forwarding starts only after both sessions reach PLAY:
 
 ```java
 // Install the route before connecting so no early client packets are missed.
@@ -150,7 +150,7 @@ primary connection, share mutable Packet instances between event loops, or forwa
 secondary server responses to the primary client. Secondary clientbound packets remain
 available through `session.subscribe(...)`. Close the returned route subscription to
 stop forwarding; closing the session also removes all its routes. No packets are routed
-unless an application explicitly installs a route.
+unless an application explicitly installs a route. Primary keepalive replies are excluded automatically because the secondary session maintains its own keepalive exchange. Filters should also account for other session-specific packets such as signed chat or teleport confirmations.
 
 
 The plugin currently retains its automatic `PKProbe` session on each client login
