@@ -7,6 +7,7 @@ import dev.xd1137.playerkernel.session.BackendEndpoint;
 import dev.xd1137.playerkernel.transport.BackendConnection;
 import dev.xd1137.playerkernel.transport.BackendTransport;
 import dev.xd1137.playerkernel.transport.PacketReceiver;
+import com.mojang.authlib.GameProfile;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
 import io.netty.channel.ChannelFutureListener;
@@ -15,9 +16,11 @@ import io.netty.channel.SimpleChannelInboundHandler;
 import net.raphimc.netminecraft.constants.ConnectionState;
 import net.raphimc.netminecraft.constants.IntendedState;
 import net.raphimc.netminecraft.constants.MCPipeline;
+import net.raphimc.netminecraft.constants.MCPackets;
 import net.raphimc.netminecraft.packet.Packet;
 import net.raphimc.netminecraft.packet.UnknownPacket;
 import net.raphimc.netminecraft.packet.impl.configuration.C2SConfigFinishConfigurationPacket;
+import net.raphimc.netminecraft.packet.impl.login.C2SLoginHelloPacket;
 import net.raphimc.netminecraft.packet.impl.handshaking.C2SHandshakingClientIntentionPacket;
 import net.raphimc.netminecraft.packet.impl.login.C2SLoginAcknowledgedPacket;
 import net.raphimc.netminecraft.packet.registry.PacketRegistry;
@@ -29,6 +32,7 @@ import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
@@ -45,19 +49,37 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
     private final ProxyConnection primary;
     private final UUID sessionId;
     private final Executor connectExecutor;
+    private final GameProfile loginProfile;
+    private final C2SLoginHelloPacket loginHello;
     private final AtomicReference<ProxyConnection> secondary = new AtomicReference<>();
 
     public ViaProxyBackendTransport(final ProxyConnection primary, final UUID sessionId) {
-        this(primary, sessionId, ForkJoinPool.commonPool());
+        this(primary, sessionId, null, null, ForkJoinPool.commonPool());
     }
 
     public ViaProxyBackendTransport(
             final ProxyConnection primary,
             final UUID sessionId,
+            final GameProfile loginProfile,
+            final C2SLoginHelloPacket loginHello
+    ) {
+        this(primary, sessionId, loginProfile, loginHello, ForkJoinPool.commonPool());
+    }
+
+    public ViaProxyBackendTransport(
+            final ProxyConnection primary,
+            final UUID sessionId,
+            final GameProfile loginProfile,
+            final C2SLoginHelloPacket loginHello,
             final Executor connectExecutor
     ) {
         this.primary = Objects.requireNonNull(primary, "primary");
         this.sessionId = Objects.requireNonNull(sessionId, "sessionId");
+        if ((loginProfile == null) != (loginHello == null)) {
+            throw new IllegalArgumentException("loginProfile and loginHello must either both be set or both be null");
+        }
+        this.loginProfile = loginProfile;
+        this.loginHello = loginHello;
         this.connectExecutor = Objects.requireNonNull(connectExecutor, "connectExecutor");
     }
 
@@ -96,6 +118,11 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
         return this.secondary.get();
     }
 
+    public Channel secondaryChannel() {
+        final ProxyConnection connection = this.secondary.get();
+        return connection == null ? null : connection.getChannel();
+    }
+
     private void startConnect(
             final BackendEndpoint endpoint,
             final PacketReceiver<Packet> receiver,
@@ -120,6 +147,12 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
 
             final ProxyConnection created = new ProxyConnection(
                     new Proxy2ServerChannelInitializer(() -> new SimpleChannelInboundHandler<Packet>() {
+                        @Override
+                        public void channelActive(final ChannelHandlerContext context) throws Exception {
+                            registerSecondaryLoginPacket(context.channel());
+                            super.channelActive(context);
+                        }
+
                         @Override
                         protected void channelRead0(final ChannelHandlerContext context, final Packet packet) {
                             receiver.receive(ViaProxyPacketEnvelopeFactory.create(
@@ -155,6 +188,10 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
             // setClientVersion() also mutates the shared client channel's registry.
             // The probe established that only the secondary private field may be set.
             CLIENT_VERSION_FIELD.set(created, this.primary.getClientVersion());
+            if (this.loginProfile != null) {
+                created.setLoginHelloPacket(this.loginHello);
+                created.setGameProfile(this.loginProfile);
+            }
 
             final ChannelFuture connectFuture = created.connectToServer(
                     new InetSocketAddress(endpoint.host(), endpoint.port()),
@@ -201,6 +238,31 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
             }
             receiver.onFailure(error);
             result.completeExceptionally(error);
+        }
+    }
+
+
+    /**
+     * NetMinecraft 3.1.8 maps protocol 777's S2C_LOGIN packet ID but does not
+     * provide its decoder. Register the isolated decoder only on this secondary
+     * connection's registry; never mutate the primary client's registry.
+     */
+    private static void registerSecondaryLoginPacket(final Channel channel) {
+        try {
+            final PacketRegistry registry = channel.attr(MCPipeline.PACKET_REGISTRY_ATTRIBUTE_KEY).get();
+            if (registry == null || registry.getProtocolVersion() != 777) {
+                return;
+            }
+            final Class<?> registryImpl = Class.forName(
+                    "net.raphimc.netminecraft.packet.registry.PacketRegistryImpl"
+            );
+            final java.lang.reflect.Method register = registryImpl.getDeclaredMethod(
+                    "registerPacket", MCPackets.class, Supplier.class
+            );
+            register.setAccessible(true);
+            register.invoke(registry, MCPackets.S2C_LOGIN, (Supplier<Packet>) S2CLoginPlayPacket::new);
+        } catch (final Throwable error) {
+            throw new IllegalStateException("failed to install the protocol 777 S2C_LOGIN decoder", error);
         }
     }
 
