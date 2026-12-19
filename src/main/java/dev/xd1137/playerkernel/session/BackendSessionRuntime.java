@@ -38,6 +38,11 @@ public final class BackendSessionRuntime<P> {
         return this.session;
     }
 
+    /** Returns the application-facing API for this runtime. */
+    public BackendSessionHandle<P> handle() {
+        return new BackendSessionHandle<>(this);
+    }
+
     public PacketEventDispatcher<P> packetEvents() {
         return this.packetEvents;
     }

@@ -14,7 +14,21 @@ public final class PacketEventDispatcher<P> {
     private final CopyOnWriteArrayList<Registration<P>> listeners = new CopyOnWriteArrayList<>();
 
     public Subscription subscribe(final Consumer<PacketEnvelope<P>> listener) {
-        final Registration<P> registration = new Registration<>(Objects.requireNonNull(listener, "listener"));
+        return this.subscribe(listener, Throwable::printStackTrace);
+    }
+
+    /**
+     * Subscribe with an explicit callback-failure handler. A failing listener does not
+     * prevent other listeners from receiving the packet or escape into the transport event loop.
+     */
+    public Subscription subscribe(
+            final Consumer<PacketEnvelope<P>> listener,
+            final Consumer<Throwable> errorHandler
+    ) {
+        final Registration<P> registration = new Registration<>(
+                Objects.requireNonNull(listener, "listener"),
+                Objects.requireNonNull(errorHandler, "errorHandler")
+        );
         this.listeners.add(registration);
         return new Subscription(() -> this.listeners.remove(registration));
     }
@@ -22,7 +36,15 @@ public final class PacketEventDispatcher<P> {
     public void publish(final PacketEnvelope<P> packet) {
         Objects.requireNonNull(packet, "packet");
         for (Registration<P> registration : this.listeners) {
-            registration.listener().accept(packet);
+            try {
+                registration.listener().accept(packet);
+            } catch (final Throwable listenerError) {
+                try {
+                    registration.errorHandler().accept(listenerError);
+                } catch (final Throwable reportingError) {
+                    reportingError.printStackTrace();
+                }
+            }
         }
     }
 
@@ -30,7 +52,10 @@ public final class PacketEventDispatcher<P> {
         return this.listeners.size();
     }
 
-    private record Registration<P>(Consumer<PacketEnvelope<P>> listener) {
+    private record Registration<P>(
+            Consumer<PacketEnvelope<P>> listener,
+            Consumer<Throwable> errorHandler
+    ) {
     }
 
     public static final class Subscription implements AutoCloseable {
