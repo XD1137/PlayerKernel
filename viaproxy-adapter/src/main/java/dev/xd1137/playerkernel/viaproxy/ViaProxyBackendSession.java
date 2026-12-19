@@ -82,6 +82,10 @@ public final class ViaProxyBackendSession {
         return this.handle.lifecycleState();
     }
 
+    public boolean isConnected() {
+        return this.handle.isConnected();
+    }
+
     public ProtocolState protocolState() {
         return this.handle.protocolState();
     }
