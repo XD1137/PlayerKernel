@@ -90,7 +90,39 @@ public final class S2CLoginPlayPacket implements Packet {
 
     @Override
     public void write(final ByteBuf out, final int protocolVersion) {
-        throw new UnsupportedOperationException("S2C_LOGIN is clientbound; decoder is read-only");
+        if (protocolVersion != 777) {
+            throw new IllegalArgumentException(
+                    "S2C_LOGIN encoder only supports protocol 777, got " + protocolVersion
+            );
+        }
+        out.writeInt(this.entityId);
+        out.writeBoolean(this.hardcore);
+        writeVarInt(out, this.dimensionNames.size());
+        for (final String dimension : this.dimensionNames) {
+            writeString(out, dimension);
+        }
+        writeVarInt(out, this.maxPlayers);
+        writeVarInt(out, this.viewDistance);
+        writeVarInt(out, this.simulationDistance);
+        out.writeBoolean(this.reducedDebugInfo);
+        out.writeBoolean(this.enableRespawnScreen);
+        out.writeBoolean(this.doLimitedCrafting);
+        writeVarInt(out, this.dimensionType);
+        writeString(out, this.dimensionName);
+        out.writeLong(this.hashedSeed);
+        out.writeByte(this.gameMode);
+        out.writeByte(this.previousGameMode);
+        out.writeBoolean(this.debug);
+        out.writeBoolean(this.flat);
+        out.writeBoolean(this.deathDimension != null);
+        if (this.deathDimension != null) {
+            writeString(out, this.deathDimension);
+            out.writeLong(this.deathPosition);
+        }
+        writeVarInt(out, this.portalCooldown);
+        writeVarInt(out, this.seaLevel);
+        out.writeBoolean(this.onlineMode);
+        out.writeBoolean(this.enforcesSecureChat);
     }
 
     public int entityId() {
@@ -130,6 +162,23 @@ public final class S2CLoginPlayPacket implements Packet {
             position += 7;
         } while ((current & 0x80) != 0);
         return value;
+    }
+
+    private static void writeVarInt(final ByteBuf out, int value) {
+        do {
+            int part = value & 0x7F;
+            value >>>= 7;
+            if (value != 0) {
+                part |= 0x80;
+            }
+            out.writeByte(part);
+        } while (value != 0);
+    }
+
+    private static void writeString(final ByteBuf out, final String value) {
+        final byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        writeVarInt(out, bytes.length);
+        out.writeBytes(bytes);
     }
 
     private static String readString(final ByteBuf in) {
