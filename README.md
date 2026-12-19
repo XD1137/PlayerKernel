@@ -25,16 +25,19 @@ Experiments in the separate Temporary-test repository established that:
 5. ViaCodec translates packets on the secondary pipeline. The remaining gameplay packet gaps were traced to NetMinecraft's decoder registry coverage, not a missing ViaCodec pass.
 6. NetMinecraft's UnknownPacket retains the packet ID and complete raw payload. The default registry does not yet decode most gameplay packet classes.
 
-These are integration experiment results, not yet a public PlayerKernel API or a claim that arbitrary gameplay packets can already be routed.
+These experiments validated the low-level ViaProxy construction and protocol path. The public PlayerKernel session API now exists; the new opt-in PLAY packet route still requires runtime validation against a real client and backend. This is not a claim that arbitrary gameplay packets are universally safe to mirror.
 
 ## Development stages
 
-1. Establish a transport-neutral packet/session API and unit tests.
-2. Implement the ViaProxy adapter using the verified secondary-connection construction path.
-3. Add packet event dispatch for both decoded packets and raw/unknown packets.
-4. Add explicit session lifecycle and outbound packet APIs.
-5. Validate LOGIN and CONFIGURATION on the formal adapter against a real backend.
-6. Validate sustained bidirectional PLAY traffic and isolation against real clients/backends.
+Completed:
+1. Transport-neutral packet/session API and unit tests.
+2. ViaProxy adapter using the verified secondary-connection construction path.
+3. Packet event dispatch for decoded packets and raw/unknown packets.
+4. Explicit session lifecycle, session creation, subscriptions, and outbound packet APIs.
+
+In progress:
+5. Compile and validate LOGIN/CONFIGURATION on the formal adapter against the pinned ViaProxy runtime and a real backend.
+6. Validate opt-in PLAY packet routing, sustained traffic, and isolation against real clients/backends.
 7. Document supported protocol/runtime combinations and compatibility boundaries.
 
 ## Session core
