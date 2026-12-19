@@ -176,7 +176,7 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
                     new Proxy2ServerChannelInitializer(() -> new SimpleChannelInboundHandler<Packet>() {
                         @Override
                         public void channelActive(final ChannelHandlerContext context) throws Exception {
-                            registerSecondaryLoginPacket(context.channel());
+                            registerSecondaryPlayDecoders(context.channel());
                             super.channelActive(context);
                         }
 
@@ -270,11 +270,11 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
 
 
     /**
-     * NetMinecraft 3.1.8 maps protocol 777's S2C_LOGIN packet ID but does not
-     * provide its decoder. Register the isolated decoder only on this secondary
-     * connection's registry; never mutate the primary client's registry.
+     * NetMinecraft maps these protocol 777 packet IDs but its default registry
+     * does not install their decoders. Keep these additions isolated to the
+     * secondary connection; never mutate the primary client's registry.
      */
-    private static void registerSecondaryLoginPacket(final Channel channel) {
+    private static void registerSecondaryPlayDecoders(final Channel channel) {
         try {
             final PacketRegistry registry = channel.attr(MCPipeline.PACKET_REGISTRY_ATTRIBUTE_KEY).get();
             if (registry == null) {
@@ -295,12 +295,16 @@ public final class ViaProxyBackendTransport implements BackendTransport<Packet> 
             );
             register.setAccessible(true);
             register.invoke(registry, MCPackets.S2C_LOGIN, (Supplier<Packet>) S2CLoginPlayPacket::new);
+            register.invoke(registry, MCPackets.S2C_MOVE_ENTITY_ROT,
+                    (Supplier<Packet>) S2CPlayMoveEntityRotPacket::new);
+            register.invoke(registry, MCPackets.S2C_ROTATE_HEAD,
+                    (Supplier<Packet>) S2CPlayRotateHeadPacket::new);
             PlayerKernelLog.plugin(
                     "DECODER_REGISTERED",
-                    "protocol=777 packet=S2C_LOGIN scope=secondary-only"
+                    "protocol=777 packets=S2C_LOGIN,S2C_MOVE_ENTITY_ROT,S2C_ROTATE_HEAD scope=secondary-only"
             );
         } catch (final Throwable error) {
-            throw new IllegalStateException("failed to install the protocol 777 S2C_LOGIN decoder", error);
+            throw new IllegalStateException("failed to install protocol 777 secondary packet decoders", error);
         }
     }
 
