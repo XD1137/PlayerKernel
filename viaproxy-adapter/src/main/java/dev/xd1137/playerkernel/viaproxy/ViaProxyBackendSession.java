@@ -120,6 +120,6 @@ public final class ViaProxyBackendSession {
     }
 
     public CompletionStage<Void> closeAsync() {
-        return this.handle.closeAsync();
+        return this.manager.close(this.id());
     }
 }
